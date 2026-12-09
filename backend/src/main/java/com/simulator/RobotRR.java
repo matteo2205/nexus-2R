@@ -1,27 +1,31 @@
 package com.simulator;
 
 public class RobotRR {
+    // Limite articolare standard predefinito per giunti rotoidali attuati: [-150°, +150°] in radianti
+    public static final double DEFAULT_MIN_THETA1 = Math.toRadians(-150.0);
+    public static final double DEFAULT_MAX_THETA1 = Math.toRadians(150.0);
+    public static final double DEFAULT_MIN_THETA2 = Math.toRadians(-150.0);
+    public static final double DEFAULT_MAX_THETA2 = Math.toRadians(150.0);
 
     private double l1 = 1.0;
     private double l2 = 1.0;
+    private boolean linksInitialized = false;
 
     private double theta1 = 0.0;
     private double theta2 = 0.0;
-
     private double prevTheta1 = 0.0;
     private double prevTheta2 = 0.0;
-
     private double targetTheta1 = 0.0;
     private double targetTheta2 = 0.0;
 
-    private double minTheta1 = -Math.PI;
-    private double maxTheta1 = Math.PI;
+    private final double minTheta1 = DEFAULT_MIN_THETA1;
+    private final double maxTheta1 = DEFAULT_MAX_THETA1;
+    private final double minTheta2 = DEFAULT_MIN_THETA2;
+    private final double maxTheta2 = DEFAULT_MAX_THETA2;
 
-    private double minTheta2 = -Math.PI;
-    private double maxTheta2 = Math.PI;
-
-    private static final double MAX_ANGULAR_VELOCITY = 2.0;
-    private static final double SMOOTHING = 6.0;
+    private static final double MAX_ANGULAR_VELOCITY = 2.0; // preset (rad/s)
+    private static final double SMOOTHING = 6.0; // preset
+    private static final double POSITION_TOLERANCE = 0.001; // soglia di arrivo (rad)
 
     private double vel1 = 0.0;
     private double vel2 = 0.0;
@@ -29,7 +33,7 @@ public class RobotRR {
     private double velY = 0.0;
     private double velEndEffector = 0.0;
 
-    private double targetX = 0.0;
+    private double targetX = 2.0;
     private double targetY = 0.0;
 
     public enum GripperState {
@@ -37,12 +41,10 @@ public class RobotRR {
         CLOSED,
         HOLDING
     }
-
     private GripperState gripper = GripperState.OPEN;
 
     private double objectX = 0.0;
     private double objectY = 0.0;
-
     private boolean objectDetected = false;
     private boolean objectAttached = false;
 
@@ -50,65 +52,94 @@ public class RobotRR {
         DIRECT,
         INVERSE
     }
-
-    private ControlMode mode = ControlMode.DIRECT;
+    private ControlMode mode = ControlMode.DIRECT; // initially set to direct mode
 
     public enum MotionState {
         IDLE,
         MOVING,
         TARGET_REACHED
     }
-
-    private MotionState motionState = MotionState.IDLE;
+    private MotionState motionState = MotionState.IDLE; // initially set to idle state
 
     public enum ElbowConfiguration {
         UP,
         DOWN
     }
-
-    private ElbowConfiguration elbowConfiguration = ElbowConfiguration.UP;
+    private ElbowConfiguration elbowConfiguration = ElbowConfiguration.UP; // initially set to up configuration
 
     public RobotRR() {
+        this.targetX = getEndEffectorX();
+        this.targetY = getEndEffectorY();
         System.out.println("[ROBOT RR] -> modello inizializzato con successo");
     }
 
+    /**
+     * Imposta le lunghezze dei bracci (l1, l2) all'inizio della simulazione.
+     * Una volta impostate, non possono essere modificate durante la simulazione.
+     */
+    public synchronized boolean initializeLinkLengths(double l1, double l2) {
+        if (linksInitialized) return false;
+        if (!areFinite(l1, l2) || l1 <= 0 || l2 <= 0) return false;
+
+        this.l1 = l1;
+        this.l2 = l2;
+        this.linksInitialized = true;
+        this.targetTheta1 = this.theta1;
+        this.targetTheta2 = this.theta2;
+        this.targetX = getEndEffectorX();
+        this.targetY = getEndEffectorY();
+        return true;
+    }
+
+    // status update loop
     public synchronized void update(double dt) {
-        if (dt <= 0) return;
+        if (dt <= 0 || !Double.isFinite(dt)) return; // if time hasn't passed
 
         prevTheta1 = theta1;
         prevTheta2 = theta2;
 
-        if (mode == ControlMode.INVERSE) {
-            targetTheta1 = computeTargetTheta1(targetX, targetY);
-            targetTheta2 = computeTargetTheta2(targetX, targetY);
-        }
-
         double angleError1 = Math.abs(targetTheta1 - theta1);
         double angleError2 = Math.abs(targetTheta2 - theta2);
 
-        if (angleError1 < 0.001 && angleError2 < 0.001) {
-            motionState = MotionState.TARGET_REACHED;
+        // Evita oscillazioni attorno al target: quando siamo dentro la tolleranza, allinea e ferma
+        if (angleError1 < POSITION_TOLERANCE && angleError2 < POSITION_TOLERANCE) {
+            theta1 = targetTheta1;
+            theta2 = targetTheta2;
+            vel1 = 0.0;
+            vel2 = 0.0;
+            velX = 0.0;
+            velY = 0.0;
+            velEndEffector = 0.0;
+            if (motionState == MotionState.MOVING) {
+                motionState = MotionState.TARGET_REACHED;
+            }
         } else {
             motionState = MotionState.MOVING;
+
+            double alpha = 1.0 - Math.exp(-SMOOTHING * dt);
+            double delta1 = (targetTheta1 - theta1) * alpha;
+            double delta2 = (targetTheta2 - theta2) * alpha;
+
+            double maxStep = MAX_ANGULAR_VELOCITY * dt;
+            delta1 = Math.max(-maxStep, Math.min(maxStep, delta1));
+            delta2 = Math.max(-maxStep, Math.min(maxStep, delta2));
+
+            theta1 += delta1;
+            theta2 += delta2;
+
+            vel1 = (theta1 - prevTheta1) / dt;
+            vel2 = (theta2 - prevTheta2) / dt;
+
+            velX = (getEndEffectorX() - getPreviousX()) / dt;
+            velY = (getEndEffectorY() - getPreviousY()) / dt;
+            velEndEffector = Math.hypot(velX, velY);
         }
 
-        double alpha = 1.0 - Math.exp(-SMOOTHING * dt);
-        double delta1 = (targetTheta1 - theta1) * alpha;
-        double delta2 = (targetTheta2 - theta2) * alpha;
-
-        double maxStep = MAX_ANGULAR_VELOCITY * dt;
-        delta1 = Math.max(-maxStep, Math.min(maxStep, delta1));
-        delta2 = Math.max(-maxStep, Math.min(maxStep, delta2));
-
-        theta1 += delta1;
-        theta2 += delta2;
-
-        vel1 = (theta1 - prevTheta1) / dt;
-        vel2 = (theta2 - prevTheta2) / dt;
-
-        velX = (getEndEffectorX() - getPreviousX()) / dt;
-        velY = (getEndEffectorY() - getPreviousY()) / dt;
-        velEndEffector = Math.hypot(velX, velY);
+        // Aggiorna le coordinate cartesiane target in modalità diretta per coerenza UI
+        if (mode == ControlMode.DIRECT) {
+            this.targetX = l1 * Math.cos(targetTheta1) + l2 * Math.cos(targetTheta1 + targetTheta2);
+            this.targetY = l1 * Math.sin(targetTheta1) + l2 * Math.sin(targetTheta1 + targetTheta2);
+        }
 
         checkObjectProximity();
 
@@ -118,40 +149,38 @@ public class RobotRR {
         }
     }
 
-    public synchronized boolean setDirectKinematics(double l1, double l2, double targetT1, double targetT2) {
-        if (l1 <= 0 || l2 <= 0) return false;
-
+    public synchronized boolean setDirectKinematics(double targetT1, double targetT2) {
+        // input data validation check
+        if (!areFinite(targetT1, targetT2)) return false;
         if (targetT1 < minTheta1 || targetT1 > maxTheta1 || targetT2 < minTheta2 || targetT2 > maxTheta2) {
             return false;
         }
 
-        this.l1 = l1;
-        this.l2 = l2;
-        this.mode = ControlMode.DIRECT;
+        this.mode = ControlMode.DIRECT; // set up to direct mode
         this.targetTheta1 = targetT1;
         this.targetTheta2 = targetT2;
-        this.motionState = MotionState.MOVING;
+        this.targetX = l1 * Math.cos(targetT1) + l2 * Math.cos(targetT1 + targetT2);
+        this.targetY = l1 * Math.sin(targetT1) + l2 * Math.sin(targetT1 + targetT2);
+        this.motionState = MotionState.MOVING; // set up to moving state
         return true;
     }
 
-    public synchronized boolean setInverseKinematics(double l1, double l2, double targetX, double targetY, ElbowConfiguration configuration) {
-        if (l1 <= 0 || l2 <= 0 || configuration == null) return false;
+    public synchronized boolean setInverseKinematics(double targetX, double targetY, ElbowConfiguration configuration) {
+        // input data validation check
+        if (!areFinite(targetX, targetY) || configuration == null) return false;
 
         double r = Math.hypot(targetX, targetY);
         if (r > l1 + l2 || r < Math.abs(l1 - l2)) return false;
 
-        double oldL1 = this.l1;
-        double oldL2 = this.l2;
-        this.l1 = l1;
-        this.l2 = l2;
-        this.elbowConfiguration = configuration;
+        ElbowConfiguration oldConfig = this.elbowConfiguration;
+        this.elbowConfiguration = configuration; // configuration set based on user input
 
         double candidateTheta1 = computeTargetTheta1(targetX, targetY);
         double candidateTheta2 = computeTargetTheta2(targetX, targetY);
 
+        // input data validation check
         if (candidateTheta1 < minTheta1 || candidateTheta1 > maxTheta1 || candidateTheta2 < minTheta2 || candidateTheta2 > maxTheta2) {
-            this.l1 = oldL1;
-            this.l2 = oldL2;
+            this.elbowConfiguration = oldConfig;
             return false;
         }
 
@@ -159,13 +188,14 @@ public class RobotRR {
         this.targetY = targetY;
         this.targetTheta1 = candidateTheta1;
         this.targetTheta2 = candidateTheta2;
-        this.mode = ControlMode.INVERSE;
-        this.motionState = MotionState.MOVING;
+        this.mode = ControlMode.INVERSE; // set up to inverse mode
+        this.motionState = MotionState.MOVING; // set up to moving state
         return true;
     }
 
-    public synchronized boolean setInverseKinematics(double l1, double l2, double targetX, double targetY) {
-        return setInverseKinematics(l1, l2, targetX, targetY, ElbowConfiguration.UP);
+    // method for the function of reaching an object placed in space by the user
+    public synchronized boolean setInverseKinematics(double targetX, double targetY) {
+        return setInverseKinematics(targetX, targetY, ElbowConfiguration.UP);
     }
 
     private double computeTargetTheta2(double x, double y) {
@@ -188,23 +218,15 @@ public class RobotRR {
         return Math.atan2(y, x) - Math.atan2(l2 * sinTheta2, l1 + l2 * cosTheta2);
     }
 
-    public synchronized boolean setJointLimits(double minT1, double maxT1, double minT2, double maxT2) {
-        if (minT1 >= maxT1 || minT2 >= maxT2) return false;
-        if (theta1 < minT1 || theta1 > maxT1 || theta2 < minT2 || theta2 > maxT2) return false;
-
-        this.minTheta1 = minT1;
-        this.maxTheta1 = maxT1;
-        this.minTheta2 = minT2;
-        this.maxTheta2 = maxT2;
-        return true;
-    }
-
-    public synchronized void placeObject(double x, double y) {
+    public synchronized boolean placeObject(double x, double y) {
+        if (!areFinite(x, y)) return false;
         this.objectX = x;
         this.objectY = y;
         this.objectDetected = false;
         this.objectAttached = false;
         this.gripper = GripperState.OPEN;
+        checkObjectProximity();
+        return true;
     }
 
     public synchronized void checkObjectProximity() {
@@ -235,38 +257,6 @@ public class RobotRR {
         }
     }
 
-    public double getEndEffectorX() {
-        return l1 * Math.cos(theta1) + l2 * Math.cos(theta1 + theta2);
-    }
-
-    public double getEndEffectorY() {
-        return l1 * Math.sin(theta1) + l2 * Math.sin(theta1 + theta2);
-    }
-
-    private double getPreviousX() {
-        return l1 * Math.cos(prevTheta1) + l2 * Math.cos(prevTheta1 + prevTheta2);
-    }
-
-    private double getPreviousY() {
-        return l1 * Math.sin(prevTheta1) + l2 * Math.sin(prevTheta1 + prevTheta2);
-    }
-
-    public double getTheta1() { return theta1; }
-    public double getTheta2() { return theta2; }
-    public double getVel1() { return vel1; }
-    public double getVel2() { return vel2; }
-    public double getVelX() { return velX; }
-    public double getVelY() { return velY; }
-    public double getEndEffectorVel() { return velEndEffector; }
-    public GripperState getGripper() { return gripper; }
-    public MotionState getMotionState() { return motionState; }
-    public boolean isObjectDetected() { return objectDetected; }
-    public boolean isObjectAttached() { return objectAttached; }
-    public double getObjectX() { return objectX; }
-    public double getObjectY() { return objectY; }
-    public ControlMode getMode() { return mode; }
-    public ElbowConfiguration getElbowConfiguration() { return elbowConfiguration; }
-
     public synchronized void setGripper(GripperState gripper) {
         if (gripper == null) return;
         if (gripper == GripperState.OPEN) {
@@ -278,4 +268,71 @@ public class RobotRR {
             }
         }
     }
+
+    /**
+     * Restituisce una fotografia atomica e immutabile dell'intero stato del robot.
+     * Garantisce che il thread del WebSocket legga valori tutti coerenti tra loro.
+     */
+    public synchronized RobotStateDTO getStateSnapshot() {
+        return new RobotStateDTO(
+                l1, l2,
+                theta1, theta2,
+                targetTheta1, targetTheta2,
+                minTheta1, maxTheta1,
+                minTheta2, maxTheta2,
+                getEndEffectorX(), getEndEffectorY(),
+                targetX, targetY,
+                vel1, vel2,
+                velX, velY, velEndEffector,
+                gripper, mode, motionState, elbowConfiguration,
+                objectX, objectY,
+                objectDetected, objectAttached
+        );
+    }
+
+    private boolean areFinite(double... values) {
+        for (double v : values) {
+            if (!Double.isFinite(v)) return false;
+        }
+        return true;
+    }
+
+    public synchronized double getEndEffectorX() {
+        return l1 * Math.cos(theta1) + l2 * Math.cos(theta1 + theta2);
+    }
+
+    public synchronized double getEndEffectorY() {
+        return l1 * Math.sin(theta1) + l2 * Math.sin(theta1 + theta2);
+    }
+
+    private double getPreviousX() {
+        return l1 * Math.cos(prevTheta1) + l2 * Math.cos(prevTheta1 + prevTheta2);
+    }
+
+    private double getPreviousY() {
+        return l1 * Math.sin(prevTheta1) + l2 * Math.sin(prevTheta1 + prevTheta2);
+    }
+
+    public synchronized boolean areLinksInitialized() { return linksInitialized; }
+    public synchronized double getL1() { return l1; }
+    public synchronized double getL2() { return l2; }
+    public synchronized double getTheta1() { return theta1; }
+    public synchronized double getTheta2() { return theta2; }
+    public synchronized double getTargetTheta1() { return targetTheta1; }
+    public synchronized double getTargetTheta2() { return targetTheta2; }
+    public synchronized double getTargetX() { return targetX; }
+    public synchronized double getTargetY() { return targetY; }
+    public synchronized double getVel1() { return vel1; }
+    public synchronized double getVel2() { return vel2; }
+    public synchronized double getVelX() { return velX; }
+    public synchronized double getVelY() { return velY; }
+    public synchronized double getEndEffectorVel() { return velEndEffector; }
+    public synchronized GripperState getGripper() { return gripper; }
+    public synchronized MotionState getMotionState() { return motionState; }
+    public synchronized boolean isObjectDetected() { return objectDetected; }
+    public synchronized boolean isObjectAttached() { return objectAttached; }
+    public synchronized double getObjectX() { return objectX; }
+    public synchronized double getObjectY() { return objectY; }
+    public synchronized ControlMode getMode() { return mode; }
+    public synchronized ElbowConfiguration getElbowConfiguration() { return elbowConfiguration; }
 }
