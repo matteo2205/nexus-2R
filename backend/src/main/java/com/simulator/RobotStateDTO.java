@@ -8,29 +8,29 @@ package com.simulator;
 public class RobotStateDTO {
     public final String type = "STATE";
 
-    // Parametri geometrici dei link
+    // Parametri geometrici dei link in [m]
     public final double l1;
     public final double l2;
 
-    // Variabili di giunto attuali e target (radianti)
+    // Variabili di giunto attuali e target in [rad]
     public final double theta1;
     public final double theta2;
     public final double targetTheta1;
     public final double targetTheta2;
 
-    // Limiti articolari (radianti)
+    // Limiti articolari in [rad]
     public final double minTheta1;
     public final double maxTheta1;
     public final double minTheta2;
     public final double maxTheta2;
 
-    // Posizione end-effector e target cartesiano (metri)
+    // Posizione end-effector e target cartesiano in [m]
     public final double endEffectorX;
     public final double endEffectorY;
     public final double targetX;
     public final double targetY;
 
-    // Velocità articolari (rad/s) e cartesiane (m/s)
+    // Velocità articolari in [rad/s] e cartesiane in [m/s]
     public final double vel1;
     public final double vel2;
     public final double velX;
@@ -43,7 +43,7 @@ public class RobotStateDTO {
     public final RobotRR.MotionState motionState;
     public final RobotRR.ElbowConfiguration elbowConfiguration;
 
-    // Stato dell'oggetto nello spazio di lavoro
+    // Stato dell'oggetto nello spazio di lavoro (coordinate in [m])
     public final double objectX;
     public final double objectY;
     public final boolean objectDetected;

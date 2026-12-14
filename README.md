@@ -98,4 +98,4 @@ All UI controls, live telemetry bars, and charts use explicit bracketed units:
 ## Release
 
 * **Project**: Nexus 2R
-* **Version**: `1.0.#beta (14/12/2026)`
+* **Version**: `1.0.0 (15/12/2026)`

@@ -1,8 +1,8 @@
 'use client';
 
-import { useState } from 'react';
-import { Viewport2D } from '../components/Viewport2D';
-import { Viewport3D } from '../components/Viewport3D';
+import { useEffect, useRef, useState } from 'react';
+import { Viewport2D, type TrailPoint2D, type Trails2D } from '../components/Viewport2D';
+import { Viewport3D, type TrailPoint3D, type Trails3D } from '../components/Viewport3D';
 import type { CommandMessage, RobotStateDTO } from '../types/simulator';
 
 interface SimulationPageProps {
@@ -14,6 +14,9 @@ interface SimulationPageProps {
 
 type ViewportMode = '2D' | '3D';
 
+const MAX_TRAIL_POINTS = 600;
+const ARM_ELEVATION_Z = 0.22; // [m]
+
 export function SimulationPage({
   state,
   onSendCommand,
@@ -22,11 +25,101 @@ export function SimulationPage({
 }: SimulationPageProps) {
   const [viewMode, setViewMode] = useState<ViewportMode>('2D');
   const [showWorkspace, setShowWorkspace] = useState(true);
+  const [trailTick, setTrailTick] = useState(0);
+
+  const trails2DRef = useRef<Trails2D>({
+    joint1: [],
+    joint2: [],
+    endEffector: [],
+  });
+
+  const trails3DRef = useRef<Trails3D>({
+    joint1: [],
+    joint2: [],
+    endEffector: [],
+  });
+
+  const lastGeometryRef = useRef<{ l1: number; l2: number } | null>(null);
+
+  useEffect(() => {
+    const l1 = state?.l1 ?? 0.35;
+    const l2 = state?.l2 ?? 0.28;
+
+    if (
+      lastGeometryRef.current &&
+      (Math.abs(lastGeometryRef.current.l1 - l1) > 1e-6 ||
+        Math.abs(lastGeometryRef.current.l2 - l2) > 1e-6)
+    ) {
+      trails2DRef.current = { joint1: [], joint2: [], endEffector: [] };
+      trails3DRef.current = { joint1: [], joint2: [], endEffector: [] };
+      setTrailTick((t) => t + 1);
+    }
+    lastGeometryRef.current = { l1, l2 };
+
+    if (!state) return;
+
+    const elbowX = l1 * Math.cos(state.theta1);
+    const elbowY = l1 * Math.sin(state.theta1);
+    const eeX =
+      state.endEffectorX ?? elbowX + l2 * Math.cos(state.theta1 + state.theta2);
+    const eeY =
+      state.endEffectorY ?? elbowY + l2 * Math.sin(state.theta1 + state.theta2);
+
+    const push2DIfMoved = (arr: TrailPoint2D[], x: number, y: number) => {
+      const last = arr[arr.length - 1];
+      if (!last || Math.hypot(x - last.x, y - last.y) > 0.0015) {
+        arr.push({ x, y });
+        if (arr.length > MAX_TRAIL_POINTS) {
+          arr.shift();
+        }
+      }
+    };
+
+    push2DIfMoved(trails2DRef.current.joint1, 0, 0);
+    push2DIfMoved(trails2DRef.current.joint2, elbowX, elbowY);
+    push2DIfMoved(trails2DRef.current.endEffector, eeX, eeY);
+
+    const tipZ =
+      state.gripper === 'CLOSED'
+        ? ARM_ELEVATION_Z - 0.04
+        : ARM_ELEVATION_Z - 0.025; // [m]
+
+    const push3DIfMoved = (
+      arr: TrailPoint3D[],
+      x: number,
+      y: number,
+      z: number
+    ) => {
+      const last = arr[arr.length - 1];
+      if (
+        !last ||
+        Math.hypot(x - last.x, y - last.y) + Math.abs(z - last.z) > 0.0015
+      ) {
+        arr.push({ x, y, z });
+        if (arr.length > MAX_TRAIL_POINTS) {
+          arr.shift();
+        }
+      }
+    };
+
+    push3DIfMoved(trails3DRef.current.joint1, 0, 0, ARM_ELEVATION_Z);
+    push3DIfMoved(trails3DRef.current.joint2, elbowX, elbowY, ARM_ELEVATION_Z);
+    push3DIfMoved(trails3DRef.current.endEffector, eeX, eeY, tipZ);
+
+    setTrailTick((t) => t + 1);
+  }, [state]);
+
+  const handleClearTrails = () => {
+    trails2DRef.current = { joint1: [], joint2: [], endEffector: [] };
+    trails3DRef.current = { joint1: [], joint2: [], endEffector: [] };
+    setTrailTick((t) => t + 1);
+  };
 
   const theta1Deg = state ? ((state.theta1 * 180) / Math.PI).toFixed(1) : '—';
   const theta2Deg = state ? ((state.theta2 * 180) / Math.PI).toFixed(1) : '—';
 
   const handleTerminate = () => {
+    onSendCommand({ type: 'STOP_SIMULATION' });
     onSendCommand({ type: 'GET_STATE' });
     onSimulationActiveChange(false);
   };
@@ -70,7 +163,7 @@ export function SimulationPage({
             </button>
           )}
 
-          {isSimulationActive && (
+          {(isSimulationActive || state?.motionState === 'MOVING') && (
             <button
               type="button"
               onClick={handleTerminate}
@@ -83,9 +176,20 @@ export function SimulationPage({
 
         <div className="min-w-0">
           {viewMode === '2D' ? (
-            <Viewport2D state={state} showWorkspace={showWorkspace} />
+            <Viewport2D
+              state={state}
+              showWorkspace={showWorkspace}
+              trails={trails2DRef.current}
+              trailTick={trailTick}
+              onClearTrails={handleClearTrails}
+            />
           ) : (
-            <Viewport3D state={state} />
+            <Viewport3D
+              state={state}
+              trails={trails3DRef.current}
+              trailTick={trailTick}
+              onClearTrails={handleClearTrails}
+            />
           )}
         </div>
       </div>
@@ -97,7 +201,7 @@ export function SimulationPage({
             LINKS:{' '}
             <strong className="text-gray-200">
               {state
-                ? `L1=${state.l1.toFixed(2)} m, L2=${state.l2.toFixed(2)} m`
+                ? `L1=${state.l1.toFixed(2)} [m], L2=${state.l2.toFixed(2)} [m]`
                 : '—'}
             </strong>
           </span>
@@ -105,21 +209,21 @@ export function SimulationPage({
             EE POS:{' '}
             <strong className="text-cyan-300">
               {state
-                ? `(${state.endEffectorX.toFixed(3)} m, ${state.endEffectorY.toFixed(3)} m)`
+                ? `(${state.endEffectorX.toFixed(3)} [m], ${state.endEffectorY.toFixed(3)} [m])`
                 : '—'}
             </strong>
           </span>
           <span>
             EE VEL:{' '}
             <strong className="text-gray-200">
-              {state ? `${state.endEffectorVel.toFixed(3)} m/s` : '—'}
+              {state ? `${state.endEffectorVel.toFixed(3)} [m/s]` : '—'}
             </strong>
           </span>
           <span>
             JOINTS:{' '}
             <strong className="text-gray-200">
               {state
-                ? `q1=${state.theta1.toFixed(2)} rad (${theta1Deg} deg), q2=${state.theta2.toFixed(2)} rad (${theta2Deg} deg)`
+                ? `q1=${state.theta1.toFixed(2)} [rad] (${theta1Deg} [deg]), q2=${state.theta2.toFixed(2)} [rad] (${theta2Deg} [deg])`
                 : '—'}
             </strong>
           </span>

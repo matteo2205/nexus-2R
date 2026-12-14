@@ -1,40 +1,41 @@
 package com.simulator;
 
 public class RobotRR {
-    // Limite articolare standard predefinito per giunti rotoidali attuati: [-150°, +150°] in radianti
+    // Limite articolare standard predefinito per giunti rotoidali attuati: [-150 [deg], +150 [deg]] in [rad]
     public static final double DEFAULT_MIN_THETA1 = Math.toRadians(-150.0);
     public static final double DEFAULT_MAX_THETA1 = Math.toRadians(150.0);
     public static final double DEFAULT_MIN_THETA2 = Math.toRadians(-150.0);
     public static final double DEFAULT_MAX_THETA2 = Math.toRadians(150.0);
 
-    private double l1 = 1.0;
-    private double l2 = 1.0;
+    private double l1 = 1.0; // lunghezza link 1 in [m]
+    private double l2 = 1.0; // lunghezza link 2 in [m]
     private boolean linksInitialized = false;
 
-    private double theta1 = 0.0;
-    private double theta2 = 0.0;
-    private double prevTheta1 = 0.0;
-    private double prevTheta2 = 0.0;
-    private double targetTheta1 = 0.0;
-    private double targetTheta2 = 0.0;
+    private double theta1 = 0.0; // angolo giunto 1 in [rad]
+    private double theta2 = 0.0; // angolo giunto 2 in [rad]
+    private double prevTheta1 = 0.0; // angolo precedente giunto 1 in [rad]
+    private double prevTheta2 = 0.0; // angolo precedente giunto 2 in [rad]
+    private double targetTheta1 = 0.0; // target giunto 1 in [rad]
+    private double targetTheta2 = 0.0; // target giunto 2 in [rad]
 
-    private final double minTheta1 = DEFAULT_MIN_THETA1;
-    private final double maxTheta1 = DEFAULT_MAX_THETA1;
-    private final double minTheta2 = DEFAULT_MIN_THETA2;
-    private final double maxTheta2 = DEFAULT_MAX_THETA2;
+    private final double minTheta1 = DEFAULT_MIN_THETA1; // [rad]
+    private final double maxTheta1 = DEFAULT_MAX_THETA1; // [rad]
+    private final double minTheta2 = DEFAULT_MIN_THETA2; // [rad]
+    private final double maxTheta2 = DEFAULT_MAX_THETA2; // [rad]
 
-    private static final double MAX_ANGULAR_VELOCITY = 2.0; // preset (rad/s)
-    private static final double SMOOTHING = 6.0; // preset
-    private static final double POSITION_TOLERANCE = 0.001; // soglia di arrivo (rad)
+    // Movimento lento e realistico per osservare bene i percorsi sulle mappe
+    private static final double MAX_ANGULAR_VELOCITY = 0.12; // velocità angolare massima in [rad/s]
+    private static final double SMOOTHING = 0.7; // costante di smorzamento in [1/s]
+    private static final double POSITION_TOLERANCE = 0.001; // soglia di arrivo in [rad]
 
-    private double vel1 = 0.0;
-    private double vel2 = 0.0;
-    private double velX = 0.0;
-    private double velY = 0.0;
-    private double velEndEffector = 0.0;
+    private double vel1 = 0.0; // [rad/s]
+    private double vel2 = 0.0; // [rad/s]
+    private double velX = 0.0; // [m/s]
+    private double velY = 0.0; // [m/s]
+    private double velEndEffector = 0.0; // [m/s]
 
-    private double targetX = 2.0;
-    private double targetY = 0.0;
+    private double targetX = 2.0; // [m]
+    private double targetY = 0.0; // [m]
 
     public enum GripperState {
         OPEN,
@@ -43,8 +44,8 @@ public class RobotRR {
     }
     private GripperState gripper = GripperState.OPEN;
 
-    private double objectX = 0.0;
-    private double objectY = 0.0;
+    private double objectX = 0.0; // [m]
+    private double objectY = 0.0; // [m]
     private boolean objectDetected = false;
     private boolean objectAttached = false;
 
@@ -52,20 +53,20 @@ public class RobotRR {
         DIRECT,
         INVERSE
     }
-    private ControlMode mode = ControlMode.DIRECT; // initially set to direct mode
+    private ControlMode mode = ControlMode.DIRECT;
 
     public enum MotionState {
         IDLE,
         MOVING,
         TARGET_REACHED
     }
-    private MotionState motionState = MotionState.IDLE; // initially set to idle state
+    private MotionState motionState = MotionState.IDLE;
 
     public enum ElbowConfiguration {
         UP,
         DOWN
     }
-    private ElbowConfiguration elbowConfiguration = ElbowConfiguration.UP; // initially set to up configuration
+    private ElbowConfiguration elbowConfiguration = ElbowConfiguration.UP;
 
     public RobotRR() {
         this.targetX = getEndEffectorX();
@@ -74,26 +75,89 @@ public class RobotRR {
     }
 
     /**
-     * Imposta le lunghezze dei bracci (l1, l2) all'inizio della simulazione.
-     * Una volta impostate, non possono essere modificate durante la simulazione.
+     * Imposta o aggiorna le lunghezze dei giunti/link (l1 [m], l2 [m]) quando la simulazione
+     * è ferma o terminata (non in MOVING). Riporta il robot in stato pulito pronto per una nuova simulazione.
      */
     public synchronized boolean initializeLinkLengths(double l1, double l2) {
-        if (linksInitialized) return false;
         if (!areFinite(l1, l2) || l1 <= 0 || l2 <= 0) return false;
+        if (this.motionState == MotionState.MOVING) return false;
 
         this.l1 = l1;
         this.l2 = l2;
         this.linksInitialized = true;
-        this.targetTheta1 = this.theta1;
-        this.targetTheta2 = this.theta2;
+
+        // Ripristina una configurazione pulita per la nuova simulazione con le nuove lunghezze
+        this.theta1 = 0.0;
+        this.theta2 = 0.0;
+        this.prevTheta1 = 0.0;
+        this.prevTheta2 = 0.0;
+        this.targetTheta1 = 0.0;
+        this.targetTheta2 = 0.0;
+        this.vel1 = 0.0;
+        this.vel2 = 0.0;
+        this.velX = 0.0;
+        this.velY = 0.0;
+        this.velEndEffector = 0.0;
         this.targetX = getEndEffectorX();
         this.targetY = getEndEffectorY();
+        this.motionState = MotionState.IDLE;
+        this.objectAttached = false;
+        this.objectDetected = false;
+        if (this.gripper == GripperState.HOLDING) {
+            this.gripper = GripperState.OPEN;
+        }
+
+        checkObjectProximity();
         return true;
     }
 
-    // status update loop
+    /**
+     * Interrompe immediatamente il movimento in corso mantenendo la posizione attuale
+     * e portando lo stato del moto su IDLE.
+     */
+    public synchronized void stopSimulation() {
+        this.targetTheta1 = this.theta1;
+        this.targetTheta2 = this.theta2;
+        this.vel1 = 0.0;
+        this.vel2 = 0.0;
+        this.velX = 0.0;
+        this.velY = 0.0;
+        this.velEndEffector = 0.0;
+        this.targetX = getEndEffectorX();
+        this.targetY = getEndEffectorY();
+        this.motionState = MotionState.IDLE;
+        checkObjectProximity();
+    }
+
+    /**
+     * Reset completo dello stato di simulazione mantenendo le lunghezze attuali [m].
+     */
+    public synchronized void resetSimulation() {
+        this.theta1 = 0.0;
+        this.theta2 = 0.0;
+        this.prevTheta1 = 0.0;
+        this.prevTheta2 = 0.0;
+        this.targetTheta1 = 0.0;
+        this.targetTheta2 = 0.0;
+        this.vel1 = 0.0;
+        this.vel2 = 0.0;
+        this.velX = 0.0;
+        this.velY = 0.0;
+        this.velEndEffector = 0.0;
+        this.targetX = getEndEffectorX();
+        this.targetY = getEndEffectorY();
+        this.motionState = MotionState.IDLE;
+        this.objectAttached = false;
+        this.objectDetected = false;
+        this.gripper = GripperState.OPEN;
+        checkObjectProximity();
+    }
+
+    // status update loop (dt espresso in [s])
     public synchronized void update(double dt) {
-        if (dt <= 0 || !Double.isFinite(dt)) return; // if time hasn't passed
+        if (dt <= 0 || !Double.isFinite(dt)) return;
+
+        double safeDt = Math.min(dt, 0.1);
 
         prevTheta1 = theta1;
         prevTheta2 = theta2;
@@ -101,7 +165,6 @@ public class RobotRR {
         double angleError1 = Math.abs(targetTheta1 - theta1);
         double angleError2 = Math.abs(targetTheta2 - theta2);
 
-        // Evita oscillazioni attorno al target: quando siamo dentro la tolleranza, allinea e ferma
         if (angleError1 < POSITION_TOLERANCE && angleError2 < POSITION_TOLERANCE) {
             theta1 = targetTheta1;
             theta2 = targetTheta2;
@@ -116,26 +179,25 @@ public class RobotRR {
         } else {
             motionState = MotionState.MOVING;
 
-            double alpha = 1.0 - Math.exp(-SMOOTHING * dt);
+            double alpha = 1.0 - Math.exp(-SMOOTHING * safeDt);
             double delta1 = (targetTheta1 - theta1) * alpha;
             double delta2 = (targetTheta2 - theta2) * alpha;
 
-            double maxStep = MAX_ANGULAR_VELOCITY * dt;
+            double maxStep = MAX_ANGULAR_VELOCITY * safeDt;
             delta1 = Math.max(-maxStep, Math.min(maxStep, delta1));
             delta2 = Math.max(-maxStep, Math.min(maxStep, delta2));
 
             theta1 += delta1;
             theta2 += delta2;
 
-            vel1 = (theta1 - prevTheta1) / dt;
-            vel2 = (theta2 - prevTheta2) / dt;
+            vel1 = (theta1 - prevTheta1) / safeDt;
+            vel2 = (theta2 - prevTheta2) / safeDt;
 
-            velX = (getEndEffectorX() - getPreviousX()) / dt;
-            velY = (getEndEffectorY() - getPreviousY()) / dt;
+            velX = (getEndEffectorX() - getPreviousX()) / safeDt;
+            velY = (getEndEffectorY() - getPreviousY()) / safeDt;
             velEndEffector = Math.hypot(velX, velY);
         }
 
-        // Aggiorna le coordinate cartesiane target in modalità diretta per coerenza UI
         if (mode == ControlMode.DIRECT) {
             this.targetX = l1 * Math.cos(targetTheta1) + l2 * Math.cos(targetTheta1 + targetTheta2);
             this.targetY = l1 * Math.sin(targetTheta1) + l2 * Math.sin(targetTheta1 + targetTheta2);
@@ -150,35 +212,32 @@ public class RobotRR {
     }
 
     public synchronized boolean setDirectKinematics(double targetT1, double targetT2) {
-        // input data validation check
         if (!areFinite(targetT1, targetT2)) return false;
         if (targetT1 < minTheta1 || targetT1 > maxTheta1 || targetT2 < minTheta2 || targetT2 > maxTheta2) {
             return false;
         }
 
-        this.mode = ControlMode.DIRECT; // set up to direct mode
+        this.mode = ControlMode.DIRECT;
         this.targetTheta1 = targetT1;
         this.targetTheta2 = targetT2;
         this.targetX = l1 * Math.cos(targetT1) + l2 * Math.cos(targetT1 + targetT2);
         this.targetY = l1 * Math.sin(targetT1) + l2 * Math.sin(targetT1 + targetT2);
-        this.motionState = MotionState.MOVING; // set up to moving state
+        this.motionState = MotionState.MOVING;
         return true;
     }
 
     public synchronized boolean setInverseKinematics(double targetX, double targetY, ElbowConfiguration configuration) {
-        // input data validation check
         if (!areFinite(targetX, targetY) || configuration == null) return false;
 
         double r = Math.hypot(targetX, targetY);
         if (r > l1 + l2 || r < Math.abs(l1 - l2)) return false;
 
         ElbowConfiguration oldConfig = this.elbowConfiguration;
-        this.elbowConfiguration = configuration; // configuration set based on user input
+        this.elbowConfiguration = configuration;
 
         double candidateTheta1 = computeTargetTheta1(targetX, targetY);
         double candidateTheta2 = computeTargetTheta2(targetX, targetY);
 
-        // input data validation check
         if (candidateTheta1 < minTheta1 || candidateTheta1 > maxTheta1 || candidateTheta2 < minTheta2 || candidateTheta2 > maxTheta2) {
             this.elbowConfiguration = oldConfig;
             return false;
@@ -188,12 +247,11 @@ public class RobotRR {
         this.targetY = targetY;
         this.targetTheta1 = candidateTheta1;
         this.targetTheta2 = candidateTheta2;
-        this.mode = ControlMode.INVERSE; // set up to inverse mode
-        this.motionState = MotionState.MOVING; // set up to moving state
+        this.mode = ControlMode.INVERSE;
+        this.motionState = MotionState.MOVING;
         return true;
     }
 
-    // method for the function of reaching an object placed in space by the user
     public synchronized boolean setInverseKinematics(double targetX, double targetY) {
         return setInverseKinematics(targetX, targetY, ElbowConfiguration.UP);
     }
@@ -232,9 +290,9 @@ public class RobotRR {
     public synchronized void checkObjectProximity() {
         double currentX = getEndEffectorX();
         double currentY = getEndEffectorY();
-        double distance = Math.hypot(currentX - objectX, currentY - objectY);
+        double distance = Math.hypot(currentX - objectX, currentY - objectY); // distanza in [m]
 
-        if (distance < 0.05) {
+        if (distance < 0.05) { // soglia di prossimità in [m]
             objectDetected = true;
             if (gripper == GripperState.CLOSED && !objectAttached) {
                 objectAttached = true;
@@ -269,10 +327,6 @@ public class RobotRR {
         }
     }
 
-    /**
-     * Restituisce una fotografia atomica e immutabile dell'intero stato del robot.
-     * Garantisce che il thread del WebSocket legga valori tutti coerenti tra loro.
-     */
     public synchronized RobotStateDTO getStateSnapshot() {
         return new RobotStateDTO(
                 l1, l2,

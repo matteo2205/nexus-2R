@@ -17,7 +17,8 @@ import type {
   TabId,
 } from '../types/simulator';
 
-const MAX_SAMPLES = 180;
+// 900 campioni a 25 [Hz] (~36 [s]) per conservare l'intera traiettoria fino al target
+const MAX_SAMPLES = 900;
 
 function pushSample(arr: number[], value: number): number[] {
   const safe = Number.isFinite(value) ? value : 0;
@@ -36,6 +37,8 @@ export default function HomePage() {
   const [isSimulationActive, setIsSimulationActive] = useState(false);
 
   const wsRef = useRef<SimulatorWebSocketService | null>(null);
+  const prevMotionStateRef = useRef<RobotStateDTO['motionState'] | null>(null);
+  const recordingStoppedAtTargetRef = useRef<boolean>(false);
 
   useEffect(() => {
     const service = new SimulatorWebSocketService(undefined, {
@@ -46,8 +49,22 @@ export default function HomePage() {
       },
       onState: (dto) => {
         setState(dto);
+
+        const prevMotion = prevMotionStateRef.current;
+        prevMotionStateRef.current = dto.motionState;
+
         if (dto.motionState === 'MOVING') {
           setIsSimulationActive(true);
+          // All'inizio di un nuovo movimento, ripulisce lo storico e riattiva la registrazione
+          if (prevMotion !== 'MOVING') {
+            recordingStoppedAtTargetRef.current = false;
+            setHistory(EMPTY_SIMULATION_HISTORY);
+          }
+        } else if (
+          dto.motionState === 'TARGET_REACHED' ||
+          dto.motionState === 'IDLE'
+        ) {
+          setIsSimulationActive(false);
         }
 
         const err1 = dto.targetTheta1 - dto.theta1;
@@ -61,25 +78,73 @@ export default function HomePage() {
           dto.objectY - dto.endEffectorY
         );
 
-        setHistory((prev) => ({
-          theta1: pushSample(prev.theta1, dto.theta1),
-          theta2: pushSample(prev.theta2, dto.theta2),
-          targetTheta1: pushSample(prev.targetTheta1, dto.targetTheta1),
-          targetTheta2: pushSample(prev.targetTheta2, dto.targetTheta2),
-          errTheta1: pushSample(prev.errTheta1, err1),
-          errTheta2: pushSample(prev.errTheta2, err2),
-          vel1: pushSample(prev.vel1, dto.vel1),
-          vel2: pushSample(prev.vel2, dto.vel2),
-          endEffectorX: pushSample(prev.endEffectorX, dto.endEffectorX),
-          endEffectorY: pushSample(prev.endEffectorY, dto.endEffectorY),
-          targetX: pushSample(prev.targetX, dto.targetX),
-          targetY: pushSample(prev.targetY, dto.targetY),
-          posError: pushSample(prev.posError, posErr),
-          objectDist: pushSample(prev.objectDist, objDist),
-          velX: pushSample(prev.velX, dto.velX),
-          velY: pushSample(prev.velY, dto.velY),
-          endEffectorVel: pushSample(prev.endEffectorVel, dto.endEffectorVel),
-        }));
+        const sample = {
+          theta1: dto.theta1,
+          theta2: dto.theta2,
+          targetTheta1: dto.targetTheta1,
+          targetTheta2: dto.targetTheta2,
+          errTheta1: err1,
+          errTheta2: err2,
+          vel1: dto.vel1,
+          vel2: dto.vel2,
+          endEffectorX: dto.endEffectorX,
+          endEffectorY: dto.endEffectorY,
+          targetX: dto.targetX,
+          targetY: dto.targetY,
+          posError: posErr,
+          objectDist: objDist,
+          velX: dto.velX,
+          velY: dto.velY,
+          endEffectorVel: dto.endEffectorVel,
+        };
+
+        // Registra durante il movimento; quando viene raggiunto l'obiettivo (TARGET_REACHED),
+        // registra l'ultimo campione a target e poi ferma l'aggiornamento dei grafici
+        if (dto.motionState === 'MOVING') {
+          setHistory((prev) => ({
+            theta1: pushSample(prev.theta1, sample.theta1),
+            theta2: pushSample(prev.theta2, sample.theta2),
+            targetTheta1: pushSample(prev.targetTheta1, sample.targetTheta1),
+            targetTheta2: pushSample(prev.targetTheta2, sample.targetTheta2),
+            errTheta1: pushSample(prev.errTheta1, sample.errTheta1),
+            errTheta2: pushSample(prev.errTheta2, sample.errTheta2),
+            vel1: pushSample(prev.vel1, sample.vel1),
+            vel2: pushSample(prev.vel2, sample.vel2),
+            endEffectorX: pushSample(prev.endEffectorX, sample.endEffectorX),
+            endEffectorY: pushSample(prev.endEffectorY, sample.endEffectorY),
+            targetX: pushSample(prev.targetX, sample.targetX),
+            targetY: pushSample(prev.targetY, sample.targetY),
+            posError: pushSample(prev.posError, sample.posError),
+            objectDist: pushSample(prev.objectDist, sample.objectDist),
+            velX: pushSample(prev.velX, sample.velX),
+            velY: pushSample(prev.velY, sample.velY),
+            endEffectorVel: pushSample(prev.endEffectorVel, sample.endEffectorVel),
+          }));
+        } else if (
+          dto.motionState === 'TARGET_REACHED' &&
+          !recordingStoppedAtTargetRef.current
+        ) {
+          recordingStoppedAtTargetRef.current = true;
+          setHistory((prev) => ({
+            theta1: pushSample(prev.theta1, sample.theta1),
+            theta2: pushSample(prev.theta2, sample.theta2),
+            targetTheta1: pushSample(prev.targetTheta1, sample.targetTheta1),
+            targetTheta2: pushSample(prev.targetTheta2, sample.targetTheta2),
+            errTheta1: pushSample(prev.errTheta1, sample.errTheta1),
+            errTheta2: pushSample(prev.errTheta2, sample.errTheta2),
+            vel1: pushSample(prev.vel1, sample.vel1),
+            vel2: pushSample(prev.vel2, sample.vel2),
+            endEffectorX: pushSample(prev.endEffectorX, sample.endEffectorX),
+            endEffectorY: pushSample(prev.endEffectorY, sample.endEffectorY),
+            targetX: pushSample(prev.targetX, sample.targetX),
+            targetY: pushSample(prev.targetY, sample.targetY),
+            posError: pushSample(prev.posError, sample.posError),
+            objectDist: pushSample(prev.objectDist, sample.objectDist),
+            velX: pushSample(prev.velX, sample.velX),
+            velY: pushSample(prev.velY, sample.velY),
+            endEffectorVel: pushSample(prev.endEffectorVel, sample.endEffectorVel),
+          }));
+        }
       },
       onErrorMessage: (err) => setLastError(err.message),
     });
@@ -95,6 +160,10 @@ export default function HomePage() {
 
   const sendCommand = useCallback((cmd: CommandMessage) => {
     setLastError(null);
+    if (cmd.type === 'INIT_ROBOT' || cmd.type === 'SET_LENGTHS' || cmd.type === 'RESET_SIMULATION') {
+      recordingStoppedAtTargetRef.current = false;
+      setHistory(EMPTY_SIMULATION_HISTORY);
+    }
     return wsRef.current?.sendCommand(cmd) ?? false;
   }, []);
 
@@ -125,11 +194,11 @@ export default function HomePage() {
               <div className="text-[10px] text-gray-500">THETA 1 / THETA 2</div>
               <div className="mt-1 font-semibold text-cyan-300">
                 {state
-                  ? `${((state.theta1 * 180) / Math.PI).toFixed(1)} deg / ${(
+                  ? `${((state.theta1 * 180) / Math.PI).toFixed(1)} [deg] / ${(
                       (state.theta2 * 180) /
                       Math.PI
-                    ).toFixed(1)} deg`
-                  : '0.0 deg / 0.0 deg'}
+                    ).toFixed(1)} [deg]`
+                  : '0.0 [deg] / 0.0 [deg]'}
               </div>
             </div>
 
@@ -137,8 +206,8 @@ export default function HomePage() {
               <div className="text-[10px] text-gray-500">END EFFECTOR (X, Y)</div>
               <div className="mt-1 font-semibold text-emerald-300">
                 {state
-                  ? `${state.endEffectorX.toFixed(3)}, ${state.endEffectorY.toFixed(3)} m`
-                  : '0.000, 0.000 m'}
+                  ? `(${state.endEffectorX.toFixed(3)} [m], ${state.endEffectorY.toFixed(3)} [m])`
+                  : '(0.000 [m], 0.000 [m])'}
               </div>
             </div>
 

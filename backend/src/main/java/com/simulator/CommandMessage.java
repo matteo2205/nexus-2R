@@ -4,11 +4,11 @@ package com.simulator;
 public class CommandMessage {
     public String type;
 
-    // Lunghezze dei link (impostabili solo a inizio simulazione)
+    // Lunghezze dei link in [m]
     public Double l1;
     public Double l2;
 
-    // Parametri cinematici
+    // Parametri cinematici (angoli in [rad], coordinate in [m])
     public Double theta1;
     public Double theta2;
     public Double x;

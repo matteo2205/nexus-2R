@@ -22,7 +22,6 @@ public class SimulatorServer extends WebSocketServer {
     @Override
     public void onOpen(WebSocket conn, ClientHandshake handshake) {
         System.out.println("[Server] -> Nuovo client connesso da: " + conn.getRemoteSocketAddress());
-        // Invia subito lo stato iniziale al nuovo client connesso
         sendStateTo(conn);
     }
 
@@ -56,32 +55,48 @@ public class SimulatorServer extends WebSocketServer {
 
     private void handleCommand(WebSocket conn, CommandMessage cmd) {
         switch (cmd.type.toUpperCase()) {
-            case "INIT_ROBOT": {
+            case "INIT_ROBOT":
+            case "SET_LENGTHS": {
                 if (cmd.l1 == null || cmd.l2 == null) {
-                    sendError(conn, "Parametri mancanti per INIT_ROBOT (richiesti: l1, l2).");
+                    sendError(conn, "Parametri mancanti per impostare le lunghezze (richiesti: l1 [m], l2 [m]).");
+                    return;
+                }
+                if (robot.getMotionState() == RobotRR.MotionState.MOVING) {
+                    sendError(conn, "Impossibile modificare L1 [m] e L2 [m] durante il movimento: attendi la fine della simulazione.");
                     return;
                 }
                 if (!robot.initializeLinkLengths(cmd.l1, cmd.l2)) {
-                    sendError(conn, "Lunghezze non valide oppure già inizializzate per questa simulazione.");
+                    sendError(conn, "Lunghezze non valide: L1 [m] e L2 [m] devono essere maggiori di 0 [m].");
                 }
+                break;
+            }
+
+            case "STOP_SIMULATION": {
+                robot.stopSimulation();
+                broadcastState();
+                break;
+            }
+
+            case "RESET_SIMULATION": {
+                robot.resetSimulation();
                 break;
             }
 
             case "DIRECT_KINEMATICS": {
                 if (cmd.theta1 == null || cmd.theta2 == null) {
-                    sendError(conn, "Parametri mancanti per DIRECT_KINEMATICS (richiesti: theta1, theta2).");
+                    sendError(conn, "Parametri mancanti per DIRECT_KINEMATICS (richiesti: theta1 [rad], theta2 [rad]).");
                     return;
                 }
                 boolean ok = robot.setDirectKinematics(cmd.theta1, cmd.theta2);
                 if (!ok) {
-                    sendError(conn, "Angoli fuori dai limiti articolari standard [-150°, +150°] o non validi.");
+                    sendError(conn, "Angoli fuori dai limiti articolari standard [-150 [deg], +150 [deg]] o non validi.");
                 }
                 break;
             }
 
             case "INVERSE_KINEMATICS": {
                 if (cmd.x == null || cmd.y == null) {
-                    sendError(conn, "Parametri mancanti per INVERSE_KINEMATICS (richiesti: x, y).");
+                    sendError(conn, "Parametri mancanti per INVERSE_KINEMATICS (richiesti: x [m], y [m]).");
                     return;
                 }
                 RobotRR.ElbowConfiguration config = RobotRR.ElbowConfiguration.UP;
@@ -95,7 +110,7 @@ public class SimulatorServer extends WebSocketServer {
                 }
                 boolean ok = robot.setInverseKinematics(cmd.x, cmd.y, config);
                 if (!ok) {
-                    sendError(conn, "Punto (x, y) fuori dallo spazio di lavoro o angoli fuori dai limiti articolari.");
+                    sendError(conn, "Punto (x [m], y [m]) fuori dallo spazio di lavoro o angoli fuori dai limiti articolari.");
                 }
                 break;
             }
@@ -120,11 +135,11 @@ public class SimulatorServer extends WebSocketServer {
 
             case "PLACE_OBJECT": {
                 if (cmd.x == null || cmd.y == null) {
-                    sendError(conn, "Parametri mancanti per PLACE_OBJECT (richiesti: x, y).");
+                    sendError(conn, "Parametri mancanti per PLACE_OBJECT (richiesti: x [m], y [m]).");
                     return;
                 }
                 if (!robot.placeObject(cmd.x, cmd.y)) {
-                    sendError(conn, "Coordinate oggetto non valide.");
+                    sendError(conn, "Coordinate oggetto [m] non valide.");
                 }
                 break;
             }
@@ -145,7 +160,7 @@ public class SimulatorServer extends WebSocketServer {
     }
 
     /**
-     * Invia lo stato attuale a tutti i client connessi (chiamato dal SimulationLoop a 50Hz).
+     * Invia lo stato attuale a tutti i client connessi (chiamato dal SimulationLoop a 25 [Hz]).
      */
     public void broadcastState() {
         if (getConnections().isEmpty()) return;

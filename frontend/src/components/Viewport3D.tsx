@@ -3,16 +3,42 @@
 import { useEffect, useRef, useState } from 'react';
 import type { RobotStateDTO } from '../types/simulator';
 
+export interface TrailPoint3D {
+  x: number; // [m]
+  y: number; // [m]
+  z: number; // [m]
+}
+
+export interface Trails3D {
+  joint1: TrailPoint3D[];
+  joint2: TrailPoint3D[];
+  endEffector: TrailPoint3D[];
+}
+
 interface Viewport3DProps {
   state: RobotStateDTO | null;
+  trails: Trails3D;
+  trailTick: number;
+  onClearTrails: () => void;
 }
 
 interface Camera3DState {
-  yawDeg: number;   // 360° rotation around vertical Z axis
-  pitchDeg: number; // Vertical tilt from top-down (90 deg) to side/underneath (-90 deg)
+  yawDeg: number;   // 360 [deg] rotation around vertical Z [m] axis
+  pitchDeg: number; // Vertical tilt from top-down (90 [deg]) to side/underneath (-90 [deg])
   zoom: number;
   panX: number;
   panY: number;
+}
+
+interface Projected3D {
+  x: number;
+  y: number;
+  depth: number;
+}
+
+interface Drawable3D {
+  depth: number;
+  draw: (ctx: CanvasRenderingContext2D) => void;
 }
 
 const DEFAULT_CAMERA: Camera3DState = {
@@ -23,7 +49,106 @@ const DEFAULT_CAMERA: Camera3DState = {
   panY: 0,
 };
 
-export function Viewport3D({ state }: Viewport3DProps) {
+const ARM_ELEVATION_Z = 0.22; // [m] altezza del piano di lavoro del braccio rispetto a terra Z = 0 [m]
+
+function drawShadedCapsule(
+  ctx: CanvasRenderingContext2D,
+  a: Projected3D,
+  b: Projected3D,
+  radiusPx: number,
+  lightColor: string,
+  darkColor: string,
+  strokeColor: string
+) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len = Math.hypot(dx, dy);
+
+  if (len < 0.5) {
+    const grad = ctx.createRadialGradient(
+      a.x - radiusPx * 0.3,
+      a.y - radiusPx * 0.3,
+      radiusPx * 0.15,
+      a.x,
+      a.y,
+      radiusPx
+    );
+    grad.addColorStop(0, lightColor);
+    grad.addColorStop(1, darkColor);
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(a.x, a.y, radiusPx, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = strokeColor;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    return;
+  }
+
+  const nx = -dy / len;
+  const ny = dx / len;
+  const midX = (a.x + b.x) * 0.5;
+  const midY = (a.y + b.y) * 0.5;
+
+  const grad = ctx.createLinearGradient(
+    midX - nx * radiusPx,
+    midY - ny * radiusPx,
+    midX + nx * radiusPx,
+    midY + ny * radiusPx
+  );
+  grad.addColorStop(0, lightColor);
+  grad.addColorStop(0.55, darkColor);
+  grad.addColorStop(1, strokeColor);
+
+  ctx.fillStyle = grad;
+  ctx.strokeStyle = strokeColor;
+  ctx.lineWidth = 1.4;
+
+  const angle = Math.atan2(dy, dx);
+  ctx.beginPath();
+  ctx.arc(a.x, a.y, radiusPx, angle + Math.PI * 0.5, angle + Math.PI * 1.5);
+  ctx.arc(b.x, b.y, radiusPx, angle - Math.PI * 0.5, angle + Math.PI * 0.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+}
+
+function drawShadedSphere(
+  ctx: CanvasRenderingContext2D,
+  p: Projected3D,
+  radiusPx: number,
+  highlightColor: string,
+  baseColor: string,
+  rimColor: string
+) {
+  const grad = ctx.createRadialGradient(
+    p.x - radiusPx * 0.35,
+    p.y - radiusPx * 0.35,
+    Math.max(1, radiusPx * 0.15),
+    p.x,
+    p.y,
+    radiusPx
+  );
+  grad.addColorStop(0, highlightColor);
+  grad.addColorStop(0.65, baseColor);
+  grad.addColorStop(1, rimColor);
+
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, radiusPx, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = rimColor;
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+}
+
+export function Viewport3D({
+  state,
+  trails,
+  trailTick,
+  onClearTrails,
+}: Viewport3DProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [camera, setCamera] = useState<Camera3DState>(DEFAULT_CAMERA);
   const [isDragging, setIsDragging] = useState(false);
@@ -55,7 +180,17 @@ export function Viewport3D({ state }: Viewport3DProps) {
     canvas.height = Math.round(height * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    ctx.fillStyle = '#0b0f17';
+    const bgGrad = ctx.createRadialGradient(
+      width * 0.5,
+      height * 0.45,
+      20,
+      width * 0.5,
+      height * 0.5,
+      Math.max(width, height) * 0.7
+    );
+    bgGrad.addColorStop(0, '#111827');
+    bgGrad.addColorStop(1, '#070a10');
+    ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, width, height);
 
     const l1 = state?.l1 ?? 0.35;
@@ -67,26 +202,31 @@ export function Viewport3D({ state }: Viewport3DProps) {
     const pitch = (camera.pitchDeg * Math.PI) / 180;
 
     const originX = width * 0.5 + camera.panX;
-    const originY = height * 0.55 + camera.panY;
+    const originY = height * 0.58 + camera.panY;
 
-    // Full 3D rotation (yaw around Z + pitch tilt) with orthographic projection
-    const project = (x: number, y: number, z = 0) => {
+    const project = (x: number, y: number, z = 0): Projected3D => {
       const rx = x * Math.cos(yaw) - y * Math.sin(yaw);
       const ry = x * Math.sin(yaw) + y * Math.cos(yaw);
 
       const screenX = originX + rx * scale;
       const screenY =
         originY + (ry * Math.sin(pitch) - z * Math.cos(pitch)) * scale;
-      return { x: screenX, y: screenY };
+      const depth = ry * Math.cos(pitch) + z * Math.sin(pitch);
+
+      return { x: screenX, y: screenY, depth };
     };
 
-    // 3D reference floor grid (XY plane at Z = 0, 0.1 m step)
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.11)';
-    ctx.lineWidth = 1;
+    // 3D reference floor grid (XY plane at Z = 0 [m], 0.1 [m] step)
     const extent = Number((Math.ceil(maxReach * 10) / 10).toFixed(1));
     const step = 0.1;
 
+    ctx.lineWidth = 1;
     for (let g = -extent; g <= extent + 1e-6; g += step) {
+      const isMajor = Math.abs(Math.round(g * 10) % 5) === 0;
+      ctx.strokeStyle = isMajor
+        ? 'rgba(148, 163, 184, 0.18)'
+        : 'rgba(148, 163, 184, 0.08)';
+
       const a = project(-extent, g, 0);
       const b = project(extent, g, 0);
       ctx.beginPath();
@@ -102,35 +242,83 @@ export function Viewport3D({ state }: Viewport3DProps) {
       ctx.stroke();
     }
 
-    // 3D XYZ coordinate axes from base origin
-    const axO = project(0, 0, 0);
-    const axX = project(0.16, 0, 0);
-    const axY = project(0, 0.16, 0);
-    const axZ = project(0, 0, 0.16);
+    // Reachable workspace ring on floor Z = 0 [m]
+    ctx.save();
+    ctx.setLineDash([5, 5]);
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.25)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    const ringSegs = 72;
+    for (let i = 0; i <= ringSegs; i++) {
+      const ang = (i / ringSegs) * Math.PI * 2;
+      const pt = project(
+        (l1 + l2) * Math.cos(ang),
+        (l1 + l2) * Math.sin(ang),
+        0
+      );
+      if (i === 0) ctx.moveTo(pt.x, pt.y);
+      else ctx.lineTo(pt.x, pt.y);
+    }
+    ctx.stroke();
+    ctx.restore();
 
-    ctx.lineWidth = 1.6;
-    ctx.strokeStyle = 'rgba(248, 113, 113, 0.75)';
+    // 3D XYZ coordinate axes from base origin [m]
+    const axO = project(0, 0, 0);
+    const axX = project(0.18, 0, 0);
+    const axY = project(0, 0.18, 0);
+    const axZ = project(0, 0, 0.18);
+
+    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = 'rgba(248, 113, 113, 0.82)';
     ctx.beginPath();
     ctx.moveTo(axO.x, axO.y);
     ctx.lineTo(axX.x, axX.y);
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(52, 211, 153, 0.75)';
+    ctx.strokeStyle = 'rgba(52, 211, 153, 0.82)';
     ctx.beginPath();
     ctx.moveTo(axO.x, axO.y);
     ctx.lineTo(axY.x, axY.y);
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.75)';
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.82)';
     ctx.beginPath();
     ctx.moveTo(axO.x, axO.y);
     ctx.lineTo(axZ.x, axZ.y);
     ctx.stroke();
 
-    // Base pedestal column (Z = 0 -> Z = baseLift)
+    // 3D movement trails: Joint 1, Joint 2, and End-Effector
+    const drawTrail3D = (
+      points: TrailPoint3D[],
+      strokeStyle: string,
+      lineWidth: number
+    ) => {
+      if (points.length < 2) return;
+      ctx.save();
+      ctx.strokeStyle = strokeStyle;
+      ctx.lineWidth = lineWidth;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      const first = project(points[0].x, points[0].y, points[0].z);
+      ctx.moveTo(first.x, first.y);
+      for (let i = 1; i < points.length; i++) {
+        const pt = project(points[i].x, points[i].y, points[i].z);
+        ctx.lineTo(pt.x, pt.y);
+      }
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    drawTrail3D(trails.joint1, 'rgba(148, 163, 184, 0.5)', 1.8);
+    drawTrail3D(trails.joint2, 'rgba(248, 250, 252, 0.55)', 2);
+    drawTrail3D(trails.endEffector, 'rgba(34, 211, 238, 0.85)', 2.5);
+
+    // Robot kinematics in 3D space [m], sollevato a ARM_ELEVATION_Z [m]
     const theta1 = state?.theta1 ?? 0.5;
     const theta2 = state?.theta2 ?? 0.6;
-    const baseLift = 0.08;
+    const linkRadiusPx = Math.max(5, Math.min(12, 8 * camera.zoom));
+    const jointRadiusPx = Math.max(6, Math.min(14, 9.5 * camera.zoom));
 
     const elbowX = l1 * Math.cos(theta1);
     const elbowY = l1 * Math.sin(theta1);
@@ -140,27 +328,50 @@ export function Viewport3D({ state }: Viewport3DProps) {
       state?.endEffectorY ?? elbowY + l2 * Math.sin(theta1 + theta2);
 
     const pBaseFloor = project(0, 0, 0);
-    const p0 = project(0, 0, baseLift);
-    const p1 = project(elbowX, elbowY, baseLift);
-    const p2 = project(eeX, eeY, baseLift);
-    const pTip = project(eeX, eeY, state?.gripper === 'CLOSED' ? 0.025 : 0.045);
+    const pBasePlateTop = project(0, 0, 0.02);
+    const p0 = project(0, 0, ARM_ELEVATION_Z);
+    const p1 = project(elbowX, elbowY, ARM_ELEVATION_Z);
+    const p2 = project(eeX, eeY, ARM_ELEVATION_Z);
 
-    // Base vertical column
-    ctx.strokeStyle = '#64748b';
-    ctx.lineWidth = 7;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(pBaseFloor.x, pBaseFloor.y);
-    ctx.lineTo(p0.x, p0.y);
-    ctx.stroke();
+    const eeAngle = theta1 + theta2;
+    const isClosed = state?.gripper === 'CLOSED' || state?.gripper === 'HOLDING';
+    const jawSpread = isClosed ? 0.012 : 0.026; // [m]
+    const jawLen = 0.032; // [m]
+    const perpX = -Math.sin(eeAngle);
+    const perpY = Math.cos(eeAngle);
+    const dirX = Math.cos(eeAngle);
+    const dirY = Math.sin(eeAngle);
 
-    // Vertical projection guides onto floor (Z = 0)
-    ctx.save();
-    ctx.setLineDash([4, 4]);
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
-    ctx.lineWidth = 1;
+    const jaw1Start = project(
+      eeX + perpX * jawSpread,
+      eeY + perpY * jawSpread,
+      ARM_ELEVATION_Z
+    );
+    const jaw1End = project(
+      eeX + perpX * (jawSpread * 0.75) + dirX * jawLen,
+      eeY + perpY * (jawSpread * 0.75) + dirY * jawLen,
+      ARM_ELEVATION_Z - 0.014
+    );
+
+    const jaw2Start = project(
+      eeX - perpX * jawSpread,
+      eeY - perpY * jawSpread,
+      ARM_ELEVATION_Z
+    );
+    const jaw2End = project(
+      eeX - perpX * (jawSpread * 0.75) + dirX * jawLen,
+      eeY - perpY * (jawSpread * 0.75) + dirY * jawLen,
+      ARM_ELEVATION_Z - 0.014
+    );
+
+    // Proiezioni verticali a terra Z = 0 [m] per far percepire chiaramente la quota del braccio
     const g1 = project(elbowX, elbowY, 0);
     const g2 = project(eeX, eeY, 0);
+
+    ctx.save();
+    ctx.setLineDash([4, 4]);
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.32)';
+    ctx.lineWidth = 1.1;
     ctx.beginPath();
     ctx.moveTo(p1.x, p1.y);
     ctx.lineTo(g1.x, g1.y);
@@ -169,58 +380,203 @@ export function Viewport3D({ state }: Viewport3DProps) {
     ctx.stroke();
     ctx.restore();
 
-    // Link 1 & Link 2
-    ctx.strokeStyle = '#e2e8f0';
-    ctx.lineWidth = 6;
+    // Piccolo marker a terra sotto gomito ed end-effector
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.35)';
     ctx.beginPath();
-    ctx.moveTo(p0.x, p0.y);
-    ctx.lineTo(p1.x, p1.y);
-    ctx.stroke();
+    ctx.arc(g1.x, g1.y, 3, 0, Math.PI * 2);
+    ctx.arc(g2.x, g2.y, 3.5, 0, Math.PI * 2);
+    ctx.fill();
 
-    ctx.strokeStyle = '#22d3ee';
-    ctx.lineWidth = 5;
-    ctx.beginPath();
-    ctx.moveTo(p1.x, p1.y);
-    ctx.lineTo(p2.x, p2.y);
-    ctx.stroke();
+    const drawables: Drawable3D[] = [];
 
-    // Gripper vertical drop
-    ctx.strokeStyle = state?.gripper === 'CLOSED' ? '#34d399' : '#22d3ee';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(p2.x, p2.y);
-    ctx.lineTo(pTip.x, pTip.y);
-    ctx.stroke();
+    // Colonna verticale di supporto da Z = 0 [m] fino a ARM_ELEVATION_Z [m]
+    drawables.push({
+      depth: (pBaseFloor.depth + p0.depth) * 0.5,
+      draw: (c) => {
+        drawShadedCapsule(
+          c,
+          pBaseFloor,
+          p0,
+          jointRadiusPx * 0.95,
+          '#94a3b8',
+          '#475569',
+          '#1e293b'
+        );
+        drawShadedCapsule(
+          c,
+          pBaseFloor,
+          pBasePlateTop,
+          jointRadiusPx * 1.45,
+          '#64748b',
+          '#334155',
+          '#0f172a'
+        );
+      },
+    });
 
-    // Object marker in 3D space
+    // Link 1 (braccio 1 sollevato a quota ARM_ELEVATION_Z [m])
+    drawables.push({
+      depth: (p0.depth + p1.depth) * 0.5,
+      draw: (c) => {
+        drawShadedCapsule(
+          c,
+          p0,
+          p1,
+          linkRadiusPx,
+          '#f8fafc',
+          '#94a3b8',
+          '#334155'
+        );
+      },
+    });
+
+    // Link 2 (braccio 2 sollevato a quota ARM_ELEVATION_Z [m])
+    drawables.push({
+      depth: (p1.depth + p2.depth) * 0.5,
+      draw: (c) => {
+        drawShadedCapsule(
+          c,
+          p1,
+          p2,
+          linkRadiusPx * 0.88,
+          '#67e8f9',
+          '#0891b2',
+          '#164e63'
+        );
+      },
+    });
+
+    // Giunto 1 (base)
+    drawables.push({
+      depth: p0.depth + 0.002,
+      draw: (c) => {
+        drawShadedSphere(
+          c,
+          p0,
+          jointRadiusPx,
+          '#e2e8f0',
+          '#64748b',
+          '#1e293b'
+        );
+      },
+    });
+
+    // Giunto 2 (gomito)
+    drawables.push({
+      depth: p1.depth + 0.004,
+      draw: (c) => {
+        drawShadedSphere(
+          c,
+          p1,
+          jointRadiusPx * 0.95,
+          '#ffffff',
+          '#cbd5e1',
+          '#334155'
+        );
+      },
+    });
+
+    // End-effector e ganasce
+    drawables.push({
+      depth: p2.depth + 0.006,
+      draw: (c) => {
+        const jawLight = isClosed ? '#6ee7b7' : '#67e8f9';
+        const jawDark = isClosed ? '#059669' : '#0284c7';
+        const jawRim = isClosed ? '#064e3b' : '#0c4a6e';
+
+        drawShadedCapsule(
+          c,
+          jaw1Start,
+          jaw1End,
+          Math.max(3, linkRadiusPx * 0.45),
+          jawLight,
+          jawDark,
+          jawRim
+        );
+        drawShadedCapsule(
+          c,
+          jaw2Start,
+          jaw2End,
+          Math.max(3, linkRadiusPx * 0.45),
+          jawLight,
+          jawDark,
+          jawRim
+        );
+        drawShadedSphere(
+          c,
+          p2,
+          jointRadiusPx * 0.85,
+          jawLight,
+          jawDark,
+          jawRim
+        );
+      },
+    });
+
+    // Target e oggetto alla quota del braccio con ombra a terra
     if (state) {
-      const objPt = project(
-        state.objectX,
-        state.objectY,
-        state.objectAttached ? 0.025 : 0.015
-      );
-      ctx.fillStyle = state.objectAttached ? '#34d399' : '#fbbf24';
-      ctx.beginPath();
-      ctx.arc(objPt.x, objPt.y, 6, 0, Math.PI * 2);
-      ctx.fill();
+      const txPt = project(state.targetX, state.targetY, ARM_ELEVATION_Z);
+      drawables.push({
+        depth: txPt.depth - 0.005,
+        draw: (c) => {
+          c.strokeStyle = 'rgba(34, 211, 238, 0.75)';
+          c.lineWidth = 1.5;
+          c.beginPath();
+          c.moveTo(txPt.x - 8, txPt.y);
+          c.lineTo(txPt.x + 8, txPt.y);
+          c.moveTo(txPt.x, txPt.y - 8);
+          c.lineTo(txPt.x, txPt.y + 8);
+          c.stroke();
+        },
+      });
+
+      const objZ = state.objectAttached ? ARM_ELEVATION_Z - 0.025 : ARM_ELEVATION_Z - 0.02;
+      const objShadow = project(state.objectX, state.objectY, 0);
+      const objPt = project(state.objectX, state.objectY, objZ);
+
+      drawables.push({
+        depth: objPt.depth + 0.008,
+        draw: (c) => {
+          c.fillStyle = 'rgba(0, 0, 0, 0.45)';
+          c.beginPath();
+          c.ellipse(
+            objShadow.x,
+            objShadow.y,
+            jointRadiusPx * 0.85,
+            jointRadiusPx * 0.45,
+            0,
+            0,
+            Math.PI * 2
+          );
+          c.fill();
+
+          c.save();
+          c.setLineDash([3, 3]);
+          c.strokeStyle = 'rgba(251, 191, 36, 0.35)';
+          c.lineWidth = 1;
+          c.beginPath();
+          c.moveTo(objPt.x, objPt.y);
+          c.lineTo(objShadow.x, objShadow.y);
+          c.stroke();
+          c.restore();
+
+          drawShadedSphere(
+            c,
+            objPt,
+            jointRadiusPx * 0.85,
+            state.objectAttached ? '#a7f3d0' : '#fde68a',
+            state.objectAttached ? '#10b981' : '#f59e0b',
+            state.objectAttached ? '#064e3b' : '#78350f'
+          );
+        },
+      });
     }
 
-    // Joints & end-effector
-    ctx.fillStyle = '#94a3b8';
-    ctx.beginPath();
-    ctx.arc(p0.x, p0.y, 6.5, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = '#f8fafc';
-    ctx.beginPath();
-    ctx.arc(p1.x, p1.y, 5.5, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = state?.gripper === 'CLOSED' ? '#34d399' : '#22d3ee';
-    ctx.beginPath();
-    ctx.arc(pTip.x, pTip.y, 5.5, 0, Math.PI * 2);
-    ctx.fill();
-  }, [state, camera]);
+    drawables.sort((a, b) => a.depth - b.depth);
+    for (const item of drawables) {
+      item.draw(ctx);
+    }
+  }, [state, camera, trails, trailTick]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -250,9 +606,9 @@ export function Viewport3D({ state }: Viewport3DProps) {
       return;
     }
 
-    // Free 3D orbit in all directions
     setCamera((prev) => {
-      const nextYaw = (((prev.yawDeg + dx * 0.55 + 180) % 360) + 360) % 360 - 180;
+      const nextYaw =
+        ((((prev.yawDeg + dx * 0.55 + 180) % 360) + 360) % 360) - 180;
       const nextPitch = Math.max(-89, Math.min(89, prev.pitchDeg + dy * 0.45));
       return {
         ...prev,
@@ -297,11 +653,22 @@ export function Viewport3D({ state }: Viewport3DProps) {
         }`}
       />
 
-      <div className="pointer-events-none absolute left-3 top-3 flex flex-wrap items-center gap-3 rounded-lg border border-gray-800/90 bg-[#111827]/85 px-3 py-1.5 text-[11px] font-semibold tracking-wider text-gray-300">
-        <span className="text-cyan-400">3D VIEW</span>
-        <span>YAW: {camera.yawDeg.toFixed(0)} deg</span>
-        <span>PITCH: {camera.pitchDeg.toFixed(0)} deg</span>
-        <span className="text-gray-400">DRAG TO ORBIT · SCROLL TO ZOOM · DOUBLE-CLICK RESET</span>
+      <div className="absolute left-3 top-3 flex flex-wrap items-center gap-3 rounded-lg border border-gray-800/90 bg-[#111827]/85 px-3 py-1.5 text-[11px] font-semibold tracking-wider text-gray-300">
+        <span className="pointer-events-none text-cyan-400">3D VIEW</span>
+        <span className="pointer-events-none">Z: {ARM_ELEVATION_Z.toFixed(2)} [m]</span>
+        <span className="pointer-events-none">YAW: {camera.yawDeg.toFixed(0)} [deg]</span>
+        <span className="pointer-events-none">PITCH: {camera.pitchDeg.toFixed(0)} [deg]</span>
+        <span className="pointer-events-none text-slate-400">— J1</span>
+        <span className="pointer-events-none text-slate-100">— J2</span>
+        <span className="pointer-events-none text-cyan-300">— EE</span>
+        <button
+          type="button"
+          onClick={onClearTrails}
+          className="rounded border border-gray-700 bg-[#0b0f17] px-2 py-0.5 text-[10px] font-bold text-gray-300 transition hover:border-cyan-400 hover:text-cyan-300 cursor-pointer"
+        >
+          CLEAR TRAILS
+        </button>
+        <span className="pointer-events-none text-gray-400">DRAG TO ORBIT · SCROLL TO ZOOM · DOUBLE-CLICK RESET</span>
       </div>
     </div>
   );

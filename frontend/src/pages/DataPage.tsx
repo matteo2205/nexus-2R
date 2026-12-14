@@ -96,84 +96,84 @@ export function DataPage({ state, history, onSendCommand }: DataPageProps) {
       <div className="grid grid-cols-1 gap-4">
         <TelemetryChart
           title="JOINT ANGLES VS TARGET"
-          unit="rad"
+          unit="[rad]"
           series={[
-            { label: 'THETA 1', color: '#22d3ee', values: history.theta1, unit: 'rad' },
-            { label: 'THETA 2', color: '#34d399', values: history.theta2, unit: 'rad' },
+            { label: 'THETA 1', color: '#22d3ee', values: history.theta1, unit: '[rad]' },
+            { label: 'THETA 2', color: '#34d399', values: history.theta2, unit: '[rad]' },
             {
               label: 'TARGET 1',
               color: '#38bdf8',
               values: history.targetTheta1,
-              unit: 'rad',
+              unit: '[rad]',
             },
             {
               label: 'TARGET 2',
               color: '#a7f3d0',
               values: history.targetTheta2,
-              unit: 'rad',
+              unit: '[rad]',
             },
           ]}
         />
 
         <TelemetryChart
           title="JOINT TRACKING ERROR"
-          unit="rad"
+          unit="[rad]"
           series={[
-            { label: 'ERR Q1', color: '#22d3ee', values: history.errTheta1, unit: 'rad' },
-            { label: 'ERR Q2', color: '#fbbf24', values: history.errTheta2, unit: 'rad' },
+            { label: 'ERR Q1', color: '#22d3ee', values: history.errTheta1, unit: '[rad]' },
+            { label: 'ERR Q2', color: '#fbbf24', values: history.errTheta2, unit: '[rad]' },
           ]}
         />
 
         <TelemetryChart
           title="JOINT VELOCITIES"
-          unit="rad/s"
+          unit="[rad/s]"
           series={[
-            { label: 'VEL 1', color: '#22d3ee', values: history.vel1, unit: 'rad/s' },
-            { label: 'VEL 2', color: '#fbbf24', values: history.vel2, unit: 'rad/s' },
+            { label: 'VEL 1', color: '#22d3ee', values: history.vel1, unit: '[rad/s]' },
+            { label: 'VEL 2', color: '#fbbf24', values: history.vel2, unit: '[rad/s]' },
           ]}
         />
 
         <TelemetryChart
           title="END-EFFECTOR POSITION VS TARGET"
-          unit="m"
+          unit="[m]"
           series={[
-            { label: 'EE X', color: '#22d3ee', values: history.endEffectorX, unit: 'm' },
-            { label: 'EE Y', color: '#34d399', values: history.endEffectorY, unit: 'm' },
-            { label: 'TARGET X', color: '#818cf8', values: history.targetX, unit: 'm' },
-            { label: 'TARGET Y', color: '#f472b6', values: history.targetY, unit: 'm' },
+            { label: 'EE X', color: '#22d3ee', values: history.endEffectorX, unit: '[m]' },
+            { label: 'EE Y', color: '#34d399', values: history.endEffectorY, unit: '[m]' },
+            { label: 'TARGET X', color: '#818cf8', values: history.targetX, unit: '[m]' },
+            { label: 'TARGET Y', color: '#f472b6', values: history.targetY, unit: '[m]' },
           ]}
         />
 
         <TelemetryChart
           title="CARTESIAN TARGET ERROR & OBJECT DISTANCE"
-          unit="m"
+          unit="[m]"
           fixedMin={0}
           series={[
-            { label: 'TARGET ERR', color: '#f87171', values: history.posError, unit: 'm' },
-            { label: 'OBJ DIST', color: '#34d399', values: history.objectDist, unit: 'm' },
+            { label: 'TARGET ERR', color: '#f87171', values: history.posError, unit: '[m]' },
+            { label: 'OBJ DIST', color: '#34d399', values: history.objectDist, unit: '[m]' },
           ]}
         />
 
         <TelemetryChart
           title="END-EFFECTOR SPEED"
-          unit="m/s"
+          unit="[m/s]"
           fixedMin={0}
           series={[
             {
               label: 'SPEED',
               color: '#22d3ee',
               values: history.endEffectorVel,
-              unit: 'm/s',
+              unit: '[m/s]',
             },
           ]}
         />
 
         <TelemetryChart
           title="CARTESIAN VELOCITY COMPONENTS"
-          unit="m/s"
+          unit="[m/s]"
           series={[
-            { label: 'VEL X', color: '#22d3ee', values: history.velX, unit: 'm/s' },
-            { label: 'VEL Y', color: '#a78bfa', values: history.velY, unit: 'm/s' },
+            { label: 'VEL X', color: '#22d3ee', values: history.velX, unit: '[m/s]' },
+            { label: 'VEL Y', color: '#a78bfa', values: history.velY, unit: '[m/s]' },
           ]}
         />
       </div>
@@ -182,14 +182,14 @@ export function DataPage({ state, history, onSendCommand }: DataPageProps) {
       <div className="grid grid-cols-1 gap-4 rounded-xl border border-gray-800 bg-[#111827] p-5 text-xs sm:grid-cols-3">
         <div>
           <div className="text-[10px] font-bold tracking-wider text-gray-500">
-            JOINT LIMITS (rad)
+            JOINT LIMITS [rad]
           </div>
           <div className="mt-1.5 space-y-1 text-gray-200">
             <div>
               q1:{' '}
               <strong>
                 {state
-                  ? `[${state.minTheta1.toFixed(2)}, ${state.maxTheta1.toFixed(2)}] rad`
+                  ? `[${state.minTheta1.toFixed(2)}, ${state.maxTheta1.toFixed(2)}] [rad]`
                   : '—'}
               </strong>
             </div>
@@ -197,7 +197,7 @@ export function DataPage({ state, history, onSendCommand }: DataPageProps) {
               q2:{' '}
               <strong>
                 {state
-                  ? `[${state.minTheta2.toFixed(2)}, ${state.maxTheta2.toFixed(2)}] rad`
+                  ? `[${state.minTheta2.toFixed(2)}, ${state.maxTheta2.toFixed(2)}] [rad]`
                   : '—'}
               </strong>
             </div>
@@ -206,21 +206,21 @@ export function DataPage({ state, history, onSendCommand }: DataPageProps) {
 
         <div>
           <div className="text-[10px] font-bold tracking-wider text-gray-500">
-            CARTESIAN VELOCITY (m/s)
+            CARTESIAN VELOCITY [m/s]
           </div>
           <div className="mt-1.5 space-y-1 text-gray-200">
             <div>
               vx / vy:{' '}
               <strong>
                 {state
-                  ? `${state.velX.toFixed(3)} m/s / ${state.velY.toFixed(3)} m/s`
+                  ? `${state.velX.toFixed(3)} [m/s] / ${state.velY.toFixed(3)} [m/s]`
                   : '—'}
               </strong>
             </div>
             <div>
               |v|:{' '}
               <strong className="text-cyan-300">
-                {state ? `${state.endEffectorVel.toFixed(3)} m/s` : '—'}
+                {state ? `${state.endEffectorVel.toFixed(3)} [m/s]` : '—'}
               </strong>
             </div>
           </div>
@@ -235,7 +235,7 @@ export function DataPage({ state, history, onSendCommand }: DataPageProps) {
               POS:{' '}
               <strong className="text-emerald-300">
                 {state
-                  ? `(${state.objectX.toFixed(3)} m, ${state.objectY.toFixed(3)} m)`
+                  ? `(${state.objectX.toFixed(3)} [m], ${state.objectY.toFixed(3)} [m])`
                   : '—'}
               </strong>
             </div>

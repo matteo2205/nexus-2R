@@ -2,8 +2,8 @@ package com.simulator;
 
 public class SimulationLoop implements Runnable {
     private volatile boolean running = false;
-    private final int targetTickRate = 50; // standard di aggiornamento del processo (50 Hz)
-    private final long frameTimeNanos = 1_000_000_000L / targetTickRate; // durata target di ogni aggiornamento (20 ms)
+    private final int targetTickRate = 50; // standard di aggiornamento del processo (50 [Hz])
+    private final long frameTimeNanos = 1_000_000_000L / targetTickRate; // durata target di ogni aggiornamento (20 [ms])
     private final RobotRR robot;
     private final SimulatorServer server;
 
@@ -19,7 +19,7 @@ public class SimulationLoop implements Runnable {
         running = true; // imposta a true per rimanere nel loop
         Thread simulationThread = new Thread(this, "Simulation-Thread");
         simulationThread.start();
-        System.out.println("[SimulationLoop] -> motore di simulazione avviato a " + targetTickRate + "Hz"); // messaggio di controllo
+        System.out.println("[SimulationLoop] -> motore di simulazione avviato a " + targetTickRate + " [Hz]"); // messaggio di controllo
     }
 
     public synchronized void stop() {
@@ -33,7 +33,7 @@ public class SimulationLoop implements Runnable {
 
         while (running) {
             long tickStartNanos = System.nanoTime();
-            double deltaTime = (tickStartNanos - lastTimeNanos) / 1_000_000_000.0;
+            double deltaTime = (tickStartNanos - lastTimeNanos) / 1_000_000_000.0; // intervallo temporale in [s]
             lastTimeNanos = tickStartNanos;
 
             updateSimulation(deltaTime);

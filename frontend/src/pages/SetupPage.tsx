@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   SetupModeFields,
   type SetupCommandMode,
@@ -23,11 +23,13 @@ interface SetupPageProps {
 type LinkErrorKey = 'l1' | 'l2';
 
 const MODE_OPTIONS: { id: SetupCommandMode; label: string }[] = [
-  { id: 'INVERSE_KINEMATICS', label: 'INVERSE KINEMATICS' },
   { id: 'DIRECT_KINEMATICS', label: 'DIRECT KINEMATICS' },
+  { id: 'INVERSE_KINEMATICS', label: 'INVERSE KINEMATICS' },
   { id: 'PLACE_OBJECT', label: 'PLACE OBJECT' },
   { id: 'SET_GRIPPER', label: 'SET GRIPPER' },
 ];
+
+const formatReadableMode = (mode: SetupCommandMode) => mode.replace(/_/g, ' ');
 
 export function SetupPage({
   state,
@@ -35,7 +37,6 @@ export function SetupPage({
   isSimulationActive,
   onSimulationActiveChange,
 }: SetupPageProps) {
-  // Step 1: A-priori link lengths must be fixed before selecting/sending commands
   const [l1, setL1] = useState('0.35');
   const [l2, setL2] = useState('0.28');
   const [isGeometryFixed, setIsGeometryFixed] = useState(false);
@@ -43,8 +44,7 @@ export function SetupPage({
     Partial<Record<LinkErrorKey, string>>
   >({});
 
-  // Step 2 & 3: Selected mode, contextual options, and field validation errors
-  const [mode, setMode] = useState<SetupCommandMode>('INVERSE_KINEMATICS');
+  const [mode, setMode] = useState<SetupCommandMode>('DIRECT_KINEMATICS');
   const [feedback, setFeedback] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<
     Partial<Record<SetupFieldErrorKey, string>>
@@ -59,6 +59,14 @@ export function SetupPage({
     gripper: 'OPEN',
   });
 
+  const isRobotMoving = state?.motionState === 'MOVING' || isSimulationActive;
+
+  useEffect(() => {
+    if (isSimulationActive && state && state.motionState !== 'MOVING') {
+      onSimulationActiveChange(false);
+    }
+  }, [state, isSimulationActive, onSimulationActiveChange]);
+
   const patchForm = (patch: Partial<SetupFormValues>) => {
     setFormValues((prev) => ({ ...prev, ...patch }));
     setFieldErrors((prev) => {
@@ -72,14 +80,14 @@ export function SetupPage({
 
   const l1Check = parseAndValidateNumber(l1, {
     label: 'L1',
-    unit: 'm',
+    unit: '[m]',
     min: 0.001,
     max: 5,
     allowZero: false,
   });
   const l2Check = parseAndValidateNumber(l2, {
     label: 'L2',
-    unit: 'm',
+    unit: '[m]',
     min: 0.001,
     max: 5,
     allowZero: false,
@@ -89,15 +97,14 @@ export function SetupPage({
   const parsedL2 = l2Check.valid ? l2Check.value : null;
   const validLengths = parsedL1 !== null && parsedL2 !== null;
 
-  // Validate L1 and L2 format and physical bounds before fixing geometry
   const validateLinkLengths = (): { l1Val: number; l2Val: number } | null => {
     const nextErrors: Partial<Record<LinkErrorKey, string>> = {};
 
     if (!l1Check.valid || parsedL1 === null) {
-      nextErrors.l1 = l1Check.error ?? 'INVALID NUMBER';
+      nextErrors.l1 = (l1Check.error ?? 'INVALID NUMBER').replace(/_/g, ' ');
     }
     if (!l2Check.valid || parsedL2 === null) {
-      nextErrors.l2 = l2Check.error ?? 'INVALID NUMBER';
+      nextErrors.l2 = (l2Check.error ?? 'INVALID NUMBER').replace(/_/g, ' ');
     }
 
     setLinkErrors(nextErrors);
@@ -112,20 +119,21 @@ export function SetupPage({
     return { l1Val: parsedL1, l2Val: parsedL2 };
   };
 
-  // Fix and lock L1 & L2 a priori via INIT_ROBOT
   const handleFixGeometry = (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (isSimulationActive) {
+    if (state?.motionState === 'MOVING') {
       setFeedback(
-        'SIMULATION RUNNING: L1 AND L2 ARE LOCKED UNTIL TERMINATION.'
+        'SIMULATION RUNNING: STOP THE SIMULATION BEFORE CHANGING L1 [m] AND L2 [m].'
       );
       return;
     }
 
     const validated = validateLinkLengths();
     if (!validated) {
-      setFeedback('CHECK L1 AND L2 VALUES: INVALID FORMAT OR OUT OF BOUNDS.');
+      setFeedback(
+        'CHECK L1 [m] AND L2 [m] VALUES: INVALID FORMAT OR OUT OF BOUNDS.'
+      );
       return;
     }
 
@@ -135,36 +143,76 @@ export function SetupPage({
       l2: validated.l2Val,
     });
 
+    onSimulationActiveChange(false);
+    setLinkErrors({});
     setIsGeometryFixed(true);
     setFeedback(
       sent
-        ? `GEOMETRY FIXED (L1=${validated.l1Val} m, L2=${validated.l2Val} m). SELECT A MODE BELOW.`
+        ? `GEOMETRY FIXED (L1=${validated.l1Val} [m], L2=${validated.l2Val} [m]). SELECT A MODE BELOW.`
         : 'GEOMETRY FIXED LOCALLY (WEBSOCKET OFFLINE). SELECT A MODE BELOW.'
     );
   };
 
-  // Unlock L1 & L2 only when no simulation is running
-  const handleUnlockGeometry = () => {
-    if (isSimulationActive) {
-      setFeedback('CANNOT UNLOCK L1/L2 WHILE SIMULATION IS ACTIVE.');
-      return;
-    }
-    setIsGeometryFixed(false);
-    setFeedback('GEOMETRY UNLOCKED. UPDATE L1/L2 AND FIX BEFORE SENDING.');
+  const handleTerminateSimulation = () => {
+    onSimulationActiveChange(false);
+    onSendCommand({ type: 'STOP_SIMULATION' });
+    setFeedback('SIMULATION TERMINATED.');
   };
 
-  // Validate format and physical plausibility for the active command mode
   const buildValidatedCommand = (): CommandMessage | null => {
     const nextErrors: Partial<Record<SetupFieldErrorKey, string>> = {};
+
+    if (mode === 'DIRECT_KINEMATICS') {
+      const t1Check = parseAndValidateNumber(formValues.theta1Deg, {
+        label: 'THETA 1',
+        unit: '[deg]',
+        min: -360,
+        max: 360,
+      });
+      const t2Check = parseAndValidateNumber(formValues.theta2Deg, {
+        label: 'THETA 2',
+        unit: '[deg]',
+        min: -360,
+        max: 360,
+      });
+
+      const t1Deg = t1Check.valid ? t1Check.value : null;
+      const t2Deg = t2Check.valid ? t2Check.value : null;
+
+      if (t1Deg === null) {
+        nextErrors.theta1Deg =
+          t1Check.error === 'INVALID NUMBER'
+            ? 'INVALID [deg]'
+            : '-360..360 [deg]';
+      }
+
+      if (t2Deg === null) {
+        nextErrors.theta2Deg =
+          t2Check.error === 'INVALID NUMBER'
+            ? 'INVALID [deg]'
+            : '-360..360 [deg]';
+      }
+
+      setFieldErrors(nextErrors);
+      if (Object.keys(nextErrors).length > 0 || t1Deg === null || t2Deg === null) {
+        return null;
+      }
+
+      return {
+        type: 'DIRECT_KINEMATICS',
+        theta1: (t1Deg * Math.PI) / 180,
+        theta2: (t2Deg * Math.PI) / 180,
+      };
+    }
 
     if (mode === 'INVERSE_KINEMATICS') {
       const xCheck = parseAndValidateNumber(formValues.x, {
         label: 'X',
-        unit: 'm',
+        unit: '[m]',
       });
       const yCheck = parseAndValidateNumber(formValues.y, {
         label: 'Y',
-        unit: 'm',
+        unit: '[m]',
       });
 
       const xVal = xCheck.valid ? xCheck.value : null;
@@ -183,7 +231,7 @@ export function SetupPage({
         const reachErr = validatePlanarReach(xVal, yVal, parsedL1, parsedL2);
         if (reachErr) {
           nextErrors.x = 'OUT OF REACH';
-          nextErrors.y = reachErr;
+          nextErrors.y = reachErr.replace(/_/g, ' ');
         }
       }
 
@@ -200,53 +248,14 @@ export function SetupPage({
       };
     }
 
-    if (mode === 'DIRECT_KINEMATICS') {
-      const t1Check = parseAndValidateNumber(formValues.theta1Deg, {
-        label: 'THETA 1',
-        unit: 'deg',
-        min: -360,
-        max: 360,
-      });
-      const t2Check = parseAndValidateNumber(formValues.theta2Deg, {
-        label: 'THETA 2',
-        unit: 'deg',
-        min: -360,
-        max: 360,
-      });
-
-      const t1Deg = t1Check.valid ? t1Check.value : null;
-      const t2Deg = t2Check.valid ? t2Check.value : null;
-
-      if (t1Deg === null) {
-        nextErrors.theta1Deg =
-          t1Check.error === 'INVALID NUMBER' ? 'INVALID deg' : '-360..360 deg';
-      }
-
-      if (t2Deg === null) {
-        nextErrors.theta2Deg =
-          t2Check.error === 'INVALID NUMBER' ? 'INVALID deg' : '-360..360 deg';
-      }
-
-      setFieldErrors(nextErrors);
-      if (Object.keys(nextErrors).length > 0 || t1Deg === null || t2Deg === null) {
-        return null;
-      }
-
-      return {
-        type: 'DIRECT_KINEMATICS',
-        theta1: (t1Deg * Math.PI) / 180,
-        theta2: (t2Deg * Math.PI) / 180,
-      };
-    }
-
     if (mode === 'PLACE_OBJECT') {
       const xCheck = parseAndValidateNumber(formValues.x, {
         label: 'X',
-        unit: 'm',
+        unit: '[m]',
       });
       const yCheck = parseAndValidateNumber(formValues.y, {
         label: 'Y',
-        unit: 'm',
+        unit: '[m]',
       });
 
       const xVal = xCheck.valid ? xCheck.value : null;
@@ -254,20 +263,6 @@ export function SetupPage({
 
       if (xVal === null) nextErrors.x = 'INVALID NUMBER';
       if (yVal === null) nextErrors.y = 'INVALID NUMBER';
-
-      if (
-        xVal !== null &&
-        yVal !== null &&
-        validLengths &&
-        parsedL1 !== null &&
-        parsedL2 !== null
-      ) {
-        const reachErr = validatePlanarReach(xVal, yVal, parsedL1, parsedL2);
-        if (reachErr) {
-          nextErrors.x = 'OUT OF REACH';
-          nextErrors.y = reachErr;
-        }
-      }
 
       setFieldErrors(nextErrors);
       if (Object.keys(nextErrors).length > 0 || xVal === null || yVal === null) {
@@ -288,12 +283,11 @@ export function SetupPage({
     };
   };
 
-  // Start/send validated command and lock L1/L2 for the duration of the simulation run
   const handleSendCommand = (e: React.FormEvent) => {
     e.preventDefault();
 
     if (!isGeometryFixed) {
-      setFeedback('FIX L1 AND L2 FIRST BEFORE STARTING COMMANDS.');
+      setFeedback('FIX L1 [m] AND L2 [m] FIRST BEFORE STARTING COMMANDS.');
       return;
     }
 
@@ -304,22 +298,33 @@ export function SetupPage({
     }
 
     const sent = onSendCommand(payload);
-    onSimulationActiveChange(true);
+    const locksMotion =
+      payload.type === 'INVERSE_KINEMATICS' ||
+      payload.type === 'DIRECT_KINEMATICS';
+    onSimulationActiveChange(locksMotion);
+
+    const readableType = formatReadableMode(mode);
+    const isPlaceOutOfReach =
+      payload.type === 'PLACE_OBJECT' &&
+      payload.x !== undefined &&
+      payload.y !== undefined &&
+      validLengths &&
+      parsedL1 !== null &&
+      parsedL2 !== null &&
+      Boolean(validatePlanarReach(payload.x, payload.y, parsedL1, parsedL2));
+
     setFeedback(
       sent
-        ? `STARTED ${payload.type}. SIMULATION ACTIVE — L1 AND L2 LOCKED.`
-        : `QUEUED ${payload.type} (WEBSOCKET OFFLINE). SIMULATION ACTIVE — L1 AND L2 LOCKED.`
+        ? locksMotion
+          ? `STARTED ${readableType}. SIMULATION ACTIVE UNTIL COMPLETION OR TERMINATE.`
+          : isPlaceOutOfReach
+          ? `PLACED OBJECT OUTSIDE CURRENT ARM REACH (${payload.x} [m], ${payload.y} [m]).`
+          : `SENT ${readableType}. YOU CAN STILL UPDATE L1 [m] AND L2 [m].`
+        : `QUEUED ${readableType} (WEBSOCKET OFFLINE).`
     );
   };
 
-  // End active simulation run so a new session or new L1/L2 geometry can be started
-  const handleTerminateSimulation = () => {
-    onSendCommand({ type: 'GET_STATE' });
-    onSimulationActiveChange(false);
-    setFeedback('SIMULATION TERMINATED. START A NEW RUN OR UNLOCK L1/L2.');
-  };
-
-  const linkInputsDisabled = isGeometryFixed || isSimulationActive;
+  const linkInputsDisabled = state?.motionState === 'MOVING';
   const modeBarDisabled = !isGeometryFixed;
 
   const getLinkInputClass = (key: LinkErrorKey) => {
@@ -339,7 +344,7 @@ export function SetupPage({
         </div>
       )}
 
-      {/* BAR 1: Single horizontal bar for L1 & L2 a-priori setup */}
+      {/* BAR 1: L1 [m] & L2 [m] */}
       <form
         onSubmit={handleFixGeometry}
         className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-gray-800 bg-[#111827] px-5 py-4"
@@ -352,7 +357,7 @@ export function SetupPage({
           <div className="flex flex-col gap-1">
             <label className="flex items-center gap-2">
               <span className="text-[11px] font-bold tracking-wider text-gray-400">
-                L1[m]
+                L1 [m]
               </span>
               <input
                 type="text"
@@ -376,7 +381,7 @@ export function SetupPage({
           <div className="flex flex-col gap-1">
             <label className="flex items-center gap-2">
               <span className="text-[11px] font-bold tracking-wider text-gray-400">
-                L2[m]
+                L2 [m]
               </span>
               <input
                 type="text"
@@ -401,41 +406,36 @@ export function SetupPage({
             <span className="hidden py-1.5 text-xs text-gray-400 xl:inline">
               REACH:{' '}
               <strong className="text-cyan-300">
-                {Math.abs(parsedL1 - parsedL2).toFixed(2)}m - {(parsedL1 + parsedL2).toFixed(2)}m
+                {Math.abs(parsedL1 - parsedL2).toFixed(2)} [m] -{' '}
+                {(parsedL1 + parsedL2).toFixed(2)} [m]
               </strong>
             </span>
           )}
         </div>
 
         <div className="flex items-center gap-2.5">
-          {isSimulationActive ? (
+          {isRobotMoving ? (
             <button
               type="button"
               onClick={handleTerminateSimulation}
               className="rounded-lg border border-rose-500/60 bg-rose-500/15 px-4 py-2 text-xs font-bold tracking-wider text-rose-200 transition hover:bg-rose-500/25 cursor-pointer"
             >
-              TERMINATE SIMULATION
-            </button>
-          ) : isGeometryFixed ? (
-            <button
-              type="button"
-              onClick={handleUnlockGeometry}
-              className="rounded-lg border border-amber-500/50 bg-amber-500/10 px-4 py-2 text-xs font-bold tracking-wider text-amber-200 transition hover:bg-amber-500/20 cursor-pointer"
-            >
-              CHANGE L1 / L2
+              TERMINATE
             </button>
           ) : (
-            <button
-              type="submit"
-              className="rounded-lg bg-cyan-400 px-4 py-2 text-xs font-black tracking-wider text-[#0b0f17] transition hover:bg-cyan-300 cursor-pointer"
-            >
-              FIX L1 & L2
-            </button>
+            !isGeometryFixed && (
+              <button
+                type="submit"
+                className="rounded-lg bg-cyan-400 px-4 py-2 text-xs font-black tracking-wider text-[#0b0f17] transition hover:bg-cyan-300 cursor-pointer"
+              >
+                FIX L1 & L2
+              </button>
+            )
           )}
         </div>
       </form>
 
-      {/* BAR 2: Horizontal bar with the 4 mode selections */}
+      {/* BAR 2: Modalità */}
       <div
         className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-800 bg-[#111827] px-5 py-3.5 transition ${
           modeBarDisabled ? 'opacity-60' : 'opacity-100'
@@ -470,7 +470,7 @@ export function SetupPage({
         </div>
       </div>
 
-      {/* BAR 3: Horizontal options bar based on selected mode + start action */}
+      {/* BAR 3: Opzioni + avvio */}
       <form
         onSubmit={handleSendCommand}
         className={`flex flex-wrap items-center justify-between gap-4 rounded-xl border border-gray-800 bg-[#111827] px-5 py-4 transition ${
@@ -487,6 +487,8 @@ export function SetupPage({
             values={formValues}
             errors={fieldErrors}
             disabled={modeBarDisabled}
+            link1={parsedL1}
+            link2={parsedL2}
             onChange={patchForm}
           />
         </div>
@@ -496,18 +498,18 @@ export function SetupPage({
           disabled={modeBarDisabled}
           className="rounded-lg bg-cyan-400 px-4 py-2 text-xs font-black tracking-wider text-[#0b0f17] transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
         >
-          {`START ${mode}`}
+          {`START ${formatReadableMode(mode)}`}
         </button>
       </form>
 
-      {/* Compact bottom strip for live status & quick commands */}
+      {/* Barra stato rapida in basso */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-800/80 bg-[#111827]/70 px-5 py-3 text-xs">
         <div className="flex flex-wrap items-center gap-4 text-gray-400">
           <span>
             DTO L1/L2:{' '}
             <strong className="text-gray-200">
               {state
-                ? `${state.l1.toFixed(2)} m / ${state.l2.toFixed(2)} m`
+                ? `${state.l1.toFixed(2)} [m] / ${state.l2.toFixed(2)} [m]`
                 : '— / —'}
             </strong>
           </span>
@@ -515,7 +517,7 @@ export function SetupPage({
             TARGET:{' '}
             <strong className="text-cyan-300">
               {state
-                ? `(${state.targetX.toFixed(2)}, ${state.targetY.toFixed(2)})`
+                ? `(${state.targetX.toFixed(2)} [m], ${state.targetY.toFixed(2)} [m])`
                 : '—'}
             </strong>
           </span>
@@ -523,7 +525,7 @@ export function SetupPage({
             OBJECT:{' '}
             <strong className="text-emerald-300">
               {state
-                ? `(${state.objectX.toFixed(2)}, ${state.objectY.toFixed(2)}) · ${
+                ? `(${state.objectX.toFixed(2)} [m], ${state.objectY.toFixed(2)} [m]) · ${
                     state.objectAttached ? 'ATTACHED' : 'FREE'
                   }`
                 : '—'}
@@ -536,7 +538,7 @@ export function SetupPage({
             type="button"
             onClick={() => {
               const ok = onSendCommand({ type: 'GET_STATE' });
-              setFeedback(ok ? 'SENT GET_STATE.' : 'WEBSOCKET OFFLINE.');
+              setFeedback(ok ? 'SENT GET STATE.' : 'WEBSOCKET OFFLINE.');
             }}
             className="rounded-lg border border-gray-700 bg-[#0b0f17] px-3 py-1.5 text-[11px] font-bold tracking-wider text-gray-200 hover:border-cyan-400/50 hover:text-cyan-200 cursor-pointer"
           >
@@ -547,7 +549,7 @@ export function SetupPage({
             onClick={() => {
               const ok = onSendCommand({ type: 'RELEASE_OBJECT' });
               setFeedback(
-                ok ? 'SENT RELEASE_OBJECT.' : 'WEBSOCKET OFFLINE.'
+                ok ? 'SENT RELEASE OBJECT.' : 'WEBSOCKET OFFLINE.'
               );
             }}
             className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-[11px] font-bold tracking-wider text-amber-200 hover:bg-amber-500/20 cursor-pointer"

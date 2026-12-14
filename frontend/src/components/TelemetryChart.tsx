@@ -17,6 +17,13 @@ interface TelemetryChartProps {
   fixedMax?: number;
 }
 
+const formatBracketUnit = (rawUnit: string) => {
+  const trimmed = rawUnit.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('[') && trimmed.endsWith(']')) return trimmed;
+  return `[${trimmed}]`;
+};
+
 export function TelemetryChart({
   title,
   unit,
@@ -143,10 +150,15 @@ export function TelemetryChart({
     }
 
     const sampleCount = series[0]?.values.length ?? 0;
+    const approxSeconds = (sampleCount * 0.04).toFixed(1);
     ctx.fillStyle = '#64748b';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'bottom';
-    ctx.fillText(`SAMPLES RECORDED: ${sampleCount}`, padLeft, height - 4);
+    ctx.fillText(
+      `SAMPLES: ${sampleCount} (~${approxSeconds} [s] @ 25 [Hz])`,
+      padLeft,
+      height - 4
+    );
   }, [series, fixedMin, fixedMax, sizeTick]);
 
   return (
@@ -157,7 +169,7 @@ export function TelemetryChart({
             {title}
           </span>
           <span className="rounded border border-gray-700 bg-[#0b0f17] px-1.5 py-0.5 text-[10px] font-bold text-gray-400">
-            {unit}
+            {formatBracketUnit(unit)}
           </span>
         </div>
 
@@ -177,7 +189,7 @@ export function TelemetryChart({
                 <span>{s.label}:</span>
                 <strong className="text-white">
                   {latest !== null && Number.isFinite(latest)
-                    ? `${latest.toFixed(3)} ${s.unit}`
+                    ? `${latest.toFixed(3)} ${formatBracketUnit(s.unit)}`
                     : '—'}
                 </strong>
               </span>
