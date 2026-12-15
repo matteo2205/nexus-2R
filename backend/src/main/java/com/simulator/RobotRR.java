@@ -27,6 +27,7 @@ public class RobotRR {
     private static final double MAX_ANGULAR_VELOCITY = 0.12; // velocità angolare massima in [rad/s]
     private static final double SMOOTHING = 0.7; // costante di smorzamento in [1/s]
     private static final double POSITION_TOLERANCE = 0.001; // soglia di arrivo in [rad]
+    private static final double GRIP_PROXIMITY_THRESHOLD = 0.05; // soglia di prossimità per presa in [m]
 
     private double vel1 = 0.0; // [rad/s]
     private double vel2 = 0.0; // [rad/s]
@@ -43,6 +44,7 @@ public class RobotRR {
         HOLDING
     }
     private GripperState gripper = GripperState.OPEN;
+    private boolean autoCloseGripperOnArrival = true;
 
     private double objectX = 0.0; // [m]
     private double objectY = 0.0; // [m]
@@ -175,6 +177,15 @@ public class RobotRR {
             velEndEffector = 0.0;
             if (motionState == MotionState.MOVING) {
                 motionState = MotionState.TARGET_REACHED;
+                if (autoCloseGripperOnArrival && !objectAttached) {
+                    double distToObject = Math.hypot(
+                            getEndEffectorX() - objectX,
+                            getEndEffectorY() - objectY
+                    );
+                    if (distToObject < GRIP_PROXIMITY_THRESHOLD) {
+                        this.gripper = GripperState.CLOSED;
+                    }
+                }
             }
         } else {
             motionState = MotionState.MOVING;
@@ -292,7 +303,7 @@ public class RobotRR {
         double currentY = getEndEffectorY();
         double distance = Math.hypot(currentX - objectX, currentY - objectY); // distanza in [m]
 
-        if (distance < 0.05) { // soglia di prossimità in [m]
+        if (distance < GRIP_PROXIMITY_THRESHOLD) { // soglia di prossimità in [m]
             objectDetected = true;
             if (gripper == GripperState.CLOSED && !objectAttached) {
                 objectAttached = true;
@@ -325,6 +336,14 @@ public class RobotRR {
                 checkObjectProximity();
             }
         }
+    }
+
+    public synchronized void setAutoCloseGripperOnArrival(boolean autoCloseGripperOnArrival) {
+        this.autoCloseGripperOnArrival = autoCloseGripperOnArrival;
+    }
+
+    public synchronized boolean isAutoCloseGripperOnArrival() {
+        return autoCloseGripperOnArrival;
     }
 
     public synchronized RobotStateDTO getStateSnapshot() {

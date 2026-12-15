@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   SetupModeFields,
   type SetupCommandMode,
@@ -21,12 +21,23 @@ interface SetupPageProps {
 }
 
 type LinkErrorKey = 'l1' | 'l2';
+type KinematicsMode = Extract<
+  SetupCommandMode,
+  'DIRECT_KINEMATICS' | 'INVERSE_KINEMATICS'
+>;
+type PreliminaryMode = Extract<
+  SetupCommandMode,
+  'SET_GRIPPER' | 'PLACE_OBJECT'
+>;
 
-const MODE_OPTIONS: { id: SetupCommandMode; label: string }[] = [
+const PRELIMINARY_OPTIONS: { id: PreliminaryMode; label: string }[] = [
+  { id: 'SET_GRIPPER', label: 'SET GRIPPER' },
+  { id: 'PLACE_OBJECT', label: 'PLACE OBJECT' },
+];
+
+const KINEMATICS_OPTIONS: { id: KinematicsMode; label: string }[] = [
   { id: 'DIRECT_KINEMATICS', label: 'DIRECT KINEMATICS' },
   { id: 'INVERSE_KINEMATICS', label: 'INVERSE KINEMATICS' },
-  { id: 'PLACE_OBJECT', label: 'PLACE OBJECT' },
-  { id: 'SET_GRIPPER', label: 'SET GRIPPER' },
 ];
 
 const formatReadableMode = (mode: SetupCommandMode) => mode.replace(/_/g, ' ');
@@ -44,7 +55,12 @@ export function SetupPage({
     Partial<Record<LinkErrorKey, string>>
   >({});
 
-  const [mode, setMode] = useState<SetupCommandMode>('DIRECT_KINEMATICS');
+  const [kinematicsMode, setKinematicsMode] =
+    useState<KinematicsMode>('DIRECT_KINEMATICS');
+  const [preliminaryMode, setPreliminaryMode] =
+    useState<PreliminaryMode | null>(null);
+  const mode: SetupCommandMode = preliminaryMode ?? kinematicsMode;
+
   const [feedback, setFeedback] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<
     Partial<Record<SetupFieldErrorKey, string>>
@@ -60,12 +76,23 @@ export function SetupPage({
   });
 
   const isRobotMoving = state?.motionState === 'MOVING' || isSimulationActive;
+  const wasMovingRef = useRef(false);
 
   useEffect(() => {
-    if (isSimulationActive && state && state.motionState !== 'MOVING') {
-      onSimulationActiveChange(false);
+    const currentlyMoving =
+      state?.motionState === 'MOVING' || isSimulationActive;
+
+    if (currentlyMoving) {
+      wasMovingRef.current = true;
+    } else if (wasMovingRef.current) {
+      // La simulazione in corso è terminata o è stata fermata: sblocca la possibilità di modificare L1 e L2
+      wasMovingRef.current = false;
+      setIsGeometryFixed(false);
+      if (isSimulationActive) {
+        onSimulationActiveChange(false);
+      }
     }
-  }, [state, isSimulationActive, onSimulationActiveChange]);
+  }, [state?.motionState, isSimulationActive, onSimulationActiveChange]);
 
   const patchForm = (patch: Partial<SetupFormValues>) => {
     setFormValues((prev) => ({ ...prev, ...patch }));
@@ -122,7 +149,7 @@ export function SetupPage({
   const handleFixGeometry = (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (state?.motionState === 'MOVING') {
+    if (isRobotMoving) {
       setFeedback(
         'SIMULATION RUNNING: STOP THE SIMULATION BEFORE CHANGING L1 [m] AND L2 [m].'
       );
@@ -154,8 +181,10 @@ export function SetupPage({
   };
 
   const handleTerminateSimulation = () => {
+    wasMovingRef.current = false;
     onSimulationActiveChange(false);
     onSendCommand({ type: 'STOP_SIMULATION' });
+    setIsGeometryFixed(false);
     setFeedback('SIMULATION TERMINATED.');
   };
 
@@ -301,6 +330,9 @@ export function SetupPage({
     const locksMotion =
       payload.type === 'INVERSE_KINEMATICS' ||
       payload.type === 'DIRECT_KINEMATICS';
+    if (locksMotion) {
+      wasMovingRef.current = true;
+    }
     onSimulationActiveChange(locksMotion);
 
     const readableType = formatReadableMode(mode);
@@ -324,7 +356,7 @@ export function SetupPage({
     );
   };
 
-  const linkInputsDisabled = state?.motionState === 'MOVING';
+  const linkInputsDisabled = isGeometryFixed || isRobotMoving;
   const modeBarDisabled = !isGeometryFixed;
 
   const getLinkInputClass = (key: LinkErrorKey) => {
@@ -335,6 +367,39 @@ export function SetupPage({
         : 'border-gray-700 focus:border-cyan-400'
     }`;
   };
+
+  const renderOptionsForm = () => (
+    <form
+      onSubmit={handleSendCommand}
+      className={`flex flex-wrap items-center justify-between gap-4 rounded-xl border border-gray-800 bg-[#111827] px-5 py-4 transition ${
+        modeBarDisabled ? 'opacity-60' : 'opacity-100'
+      }`}
+    >
+      <div className="flex flex-wrap items-center gap-4">
+        <span className="text-xs font-black tracking-wider text-cyan-400">
+          OPTIONS
+        </span>
+
+        <SetupModeFields
+          mode={mode}
+          values={formValues}
+          errors={fieldErrors}
+          disabled={modeBarDisabled}
+          link1={parsedL1}
+          link2={parsedL2}
+          onChange={patchForm}
+        />
+      </div>
+
+      <button
+        type="submit"
+        disabled={modeBarDisabled}
+        className="rounded-lg bg-cyan-400 px-4 py-2 text-xs font-black tracking-wider text-[#0b0f17] transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+      >
+        {`START ${formatReadableMode(mode)}`}
+      </button>
+    </form>
+  );
 
   return (
     <div className="space-y-4">
@@ -435,26 +500,33 @@ export function SetupPage({
         </div>
       </form>
 
-      {/* BAR 2: Modalità */}
+      {/* BAR 1B: PRELIMINARY OPERATIONS (OPTIONAL) */}
       <div
         className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-800 bg-[#111827] px-5 py-3.5 transition ${
           modeBarDisabled ? 'opacity-60' : 'opacity-100'
         }`}
       >
-        <span className="text-xs font-black tracking-wider text-cyan-400">
-          OPERATION MODE
-        </span>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="text-xs font-black tracking-wider text-cyan-400">
+            PRELIMINARY OPERATIONS
+          </span>
+          <span className="rounded border border-gray-700 bg-[#0b0f17] px-2 py-0.5 text-[10px] font-bold tracking-wider text-gray-400">
+            OPTIONAL
+          </span>
+        </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {MODE_OPTIONS.map((item) => {
-            const active = mode === item.id;
+          {PRELIMINARY_OPTIONS.map((item) => {
+            const active = preliminaryMode === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
                 disabled={modeBarDisabled}
                 onClick={() => {
-                  setMode(item.id);
+                  setPreliminaryMode((prev) =>
+                    prev === item.id ? null : item.id
+                  );
                   setFieldErrors({});
                 }}
                 className={`rounded-lg border px-3.5 py-2 text-xs font-bold tracking-wider transition disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer ${
@@ -470,37 +542,47 @@ export function SetupPage({
         </div>
       </div>
 
-      {/* BAR 3: Opzioni + avvio */}
-      <form
-        onSubmit={handleSendCommand}
-        className={`flex flex-wrap items-center justify-between gap-4 rounded-xl border border-gray-800 bg-[#111827] px-5 py-4 transition ${
+      {/* Opzioni subito sotto PRELIMINARY OPERATIONS quando è attivo SET GRIPPER o PLACE OBJECT */}
+      {preliminaryMode !== null && renderOptionsForm()}
+
+      {/* BAR 2: Modalità */}
+      <div
+        className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-800 bg-[#111827] px-5 py-3.5 transition ${
           modeBarDisabled ? 'opacity-60' : 'opacity-100'
         }`}
       >
-        <div className="flex flex-wrap items-center gap-4">
-          <span className="text-xs font-black tracking-wider text-cyan-400">
-            OPTIONS
-          </span>
+        <span className="text-xs font-black tracking-wider text-cyan-400">
+          OPERATION MODE
+        </span>
 
-          <SetupModeFields
-            mode={mode}
-            values={formValues}
-            errors={fieldErrors}
-            disabled={modeBarDisabled}
-            link1={parsedL1}
-            link2={parsedL2}
-            onChange={patchForm}
-          />
+        <div className="flex flex-wrap items-center gap-2">
+          {KINEMATICS_OPTIONS.map((item) => {
+            const active = preliminaryMode === null && kinematicsMode === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                disabled={modeBarDisabled}
+                onClick={() => {
+                  setPreliminaryMode(null);
+                  setKinematicsMode(item.id);
+                  setFieldErrors({});
+                }}
+                className={`rounded-lg border px-3.5 py-2 text-xs font-bold tracking-wider transition disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer ${
+                  active
+                    ? 'border-cyan-400 bg-cyan-400/15 text-cyan-300'
+                    : 'border-gray-800 bg-[#0b0f17] text-gray-400 hover:border-gray-700 hover:text-gray-200'
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
         </div>
+      </div>
 
-        <button
-          type="submit"
-          disabled={modeBarDisabled}
-          className="rounded-lg bg-cyan-400 px-4 py-2 text-xs font-black tracking-wider text-[#0b0f17] transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
-        >
-          {`START ${formatReadableMode(mode)}`}
-        </button>
-      </form>
+      {/* Opzioni sotto OPERATION MODE quando è selezionata la cinematica diretta o inversa */}
+      {preliminaryMode === null && renderOptionsForm()}
 
       {/* Barra stato rapida in basso */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-800/80 bg-[#111827]/70 px-5 py-3 text-xs">

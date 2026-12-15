@@ -17,9 +17,9 @@ export interface Trails3D {
 
 interface Viewport3DProps {
   state: RobotStateDTO | null;
-  trails: Trails3D;
-  trailTick: number;
-  onClearTrails: () => void;
+  trails?: Trails3D;
+  trailTick?: number;
+  onClearTrails?: () => void;
 }
 
 interface Camera3DState {
@@ -49,6 +49,7 @@ const DEFAULT_CAMERA: Camera3DState = {
   panY: 0,
 };
 
+const MAX_TRAIL_POINTS = 600;
 const ARM_ELEVATION_Z = 0.22; // [m] altezza del piano di lavoro del braccio rispetto a terra Z = 0 [m]
 
 function drawShadedCapsule(
@@ -145,13 +146,26 @@ function drawShadedSphere(
 
 export function Viewport3D({
   state,
-  trails,
-  trailTick,
-  onClearTrails,
+  trails: externalTrails,
+  trailTick: externalTrailTick,
+  onClearTrails: externalClearTrails,
 }: Viewport3DProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [camera, setCamera] = useState<Camera3DState>(DEFAULT_CAMERA);
   const [isDragging, setIsDragging] = useState(false);
+  const [internalTrailTick, setInternalTrailTick] = useState(0);
+
+  const localTrailsRef = useRef<Trails3D>({
+    joint1: [],
+    joint2: [],
+    endEffector: [],
+  });
+  const lastGeometryRef = useRef<{ l1: number; l2: number } | null>(null);
+
+  const trailsRef = externalTrails
+    ? { current: externalTrails }
+    : localTrailsRef;
+  const trailTick = externalTrailTick ?? internalTrailTick;
 
   const dragRef = useRef<{
     active: boolean;
@@ -164,6 +178,61 @@ export function Viewport3D({
     lastX: 0,
     lastY: 0,
   });
+
+  useEffect(() => {
+    if (externalTrails) return;
+
+    const l1 = state?.l1 ?? 0.35;
+    const l2 = state?.l2 ?? 0.28;
+
+    if (
+      lastGeometryRef.current &&
+      (Math.abs(lastGeometryRef.current.l1 - l1) > 1e-6 ||
+        Math.abs(lastGeometryRef.current.l2 - l2) > 1e-6)
+    ) {
+      localTrailsRef.current = { joint1: [], joint2: [], endEffector: [] };
+    }
+    lastGeometryRef.current = { l1, l2 };
+
+    if (!state) return;
+
+    const elbowX = l1 * Math.cos(state.theta1);
+    const elbowY = l1 * Math.sin(state.theta1);
+    const eeX =
+      state.endEffectorX ?? elbowX + l2 * Math.cos(state.theta1 + state.theta2);
+    const eeY =
+      state.endEffectorY ?? elbowY + l2 * Math.sin(state.theta1 + state.theta2);
+    const isGripping =
+      state.gripper === 'CLOSED' ||
+      state.gripper === 'HOLDING' ||
+      state.objectAttached;
+    const tipZ = isGripping
+      ? ARM_ELEVATION_Z - 0.04
+      : ARM_ELEVATION_Z - 0.025; // [m]
+
+    const pushIfMoved = (
+      arr: TrailPoint3D[],
+      x: number,
+      y: number,
+      z: number
+    ) => {
+      const last = arr[arr.length - 1];
+      if (
+        !last ||
+        Math.hypot(x - last.x, y - last.y) + Math.abs(z - last.z) > 0.0015
+      ) {
+        arr.push({ x, y, z });
+        if (arr.length > MAX_TRAIL_POINTS) {
+          arr.shift();
+        }
+      }
+    };
+
+    pushIfMoved(localTrailsRef.current.joint1, 0, 0, ARM_ELEVATION_Z);
+    pushIfMoved(localTrailsRef.current.joint2, elbowX, elbowY, ARM_ELEVATION_Z);
+    pushIfMoved(localTrailsRef.current.endEffector, eeX, eeY, tipZ);
+    setInternalTrailTick((t) => t + 1);
+  }, [state, externalTrails]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -310,15 +379,15 @@ export function Viewport3D({
       ctx.restore();
     };
 
-    drawTrail3D(trails.joint1, 'rgba(148, 163, 184, 0.5)', 1.8);
-    drawTrail3D(trails.joint2, 'rgba(248, 250, 252, 0.55)', 2);
-    drawTrail3D(trails.endEffector, 'rgba(34, 211, 238, 0.85)', 2.5);
+    drawTrail3D(trailsRef.current.joint1, 'rgba(148, 163, 184, 0.5)', 1.8);
+    drawTrail3D(trailsRef.current.joint2, 'rgba(248, 250, 252, 0.55)', 2);
+    drawTrail3D(trailsRef.current.endEffector, 'rgba(34, 211, 238, 0.85)', 2.5);
 
-    // Robot kinematics in 3D space [m], sollevato a ARM_ELEVATION_Z [m]
+    // Robot kinematics in 3D space [m], rialzato a ARM_ELEVATION_Z [m] e con volume pieno
     const theta1 = state?.theta1 ?? 0.5;
     const theta2 = state?.theta2 ?? 0.6;
-    const linkRadiusPx = Math.max(5, Math.min(12, 8 * camera.zoom));
-    const jointRadiusPx = Math.max(6, Math.min(14, 9.5 * camera.zoom));
+    const linkRadiusPx = Math.max(7, Math.min(16, 11 * camera.zoom));
+    const jointRadiusPx = Math.max(8, Math.min(18, 12.5 * camera.zoom));
 
     const elbowX = l1 * Math.cos(theta1);
     const elbowY = l1 * Math.sin(theta1);
@@ -328,15 +397,18 @@ export function Viewport3D({
       state?.endEffectorY ?? elbowY + l2 * Math.sin(theta1 + theta2);
 
     const pBaseFloor = project(0, 0, 0);
-    const pBasePlateTop = project(0, 0, 0.02);
+    const pBasePlateTop = project(0, 0, 0.024);
     const p0 = project(0, 0, ARM_ELEVATION_Z);
     const p1 = project(elbowX, elbowY, ARM_ELEVATION_Z);
     const p2 = project(eeX, eeY, ARM_ELEVATION_Z);
 
     const eeAngle = theta1 + theta2;
-    const isClosed = state?.gripper === 'CLOSED' || state?.gripper === 'HOLDING';
-    const jawSpread = isClosed ? 0.012 : 0.026; // [m]
-    const jawLen = 0.032; // [m]
+    const isHolding =
+      state?.gripper === 'HOLDING' || Boolean(state?.objectAttached);
+    const isClosed = state?.gripper === 'CLOSED' || isHolding;
+
+    const jawSpread = isHolding ? 0.01 : isClosed ? 0.012 : 0.028; // [m]
+    const jawLen = isClosed ? 0.04 : 0.036; // [m]
     const perpX = -Math.sin(eeAngle);
     const perpY = Math.cos(eeAngle);
     const dirX = Math.cos(eeAngle);
@@ -348,9 +420,9 @@ export function Viewport3D({
       ARM_ELEVATION_Z
     );
     const jaw1End = project(
-      eeX + perpX * (jawSpread * 0.75) + dirX * jawLen,
-      eeY + perpY * (jawSpread * 0.75) + dirY * jawLen,
-      ARM_ELEVATION_Z - 0.014
+      eeX + perpX * (jawSpread * 0.65) + dirX * jawLen,
+      eeY + perpY * (jawSpread * 0.65) + dirY * jawLen,
+      ARM_ELEVATION_Z - 0.018
     );
 
     const jaw2Start = project(
@@ -359,18 +431,18 @@ export function Viewport3D({
       ARM_ELEVATION_Z
     );
     const jaw2End = project(
-      eeX - perpX * (jawSpread * 0.75) + dirX * jawLen,
-      eeY - perpY * (jawSpread * 0.75) + dirY * jawLen,
-      ARM_ELEVATION_Z - 0.014
+      eeX - perpX * (jawSpread * 0.65) + dirX * jawLen,
+      eeY - perpY * (jawSpread * 0.65) + dirY * jawLen,
+      ARM_ELEVATION_Z - 0.018
     );
 
-    // Proiezioni verticali a terra Z = 0 [m] per far percepire chiaramente la quota del braccio
+    // Proiezioni verticali a terra Z = 0 [m]
     const g1 = project(elbowX, elbowY, 0);
     const g2 = project(eeX, eeY, 0);
 
     ctx.save();
     ctx.setLineDash([4, 4]);
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.32)';
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
     ctx.lineWidth = 1.1;
     ctx.beginPath();
     ctx.moveTo(p1.x, p1.y);
@@ -380,11 +452,10 @@ export function Viewport3D({
     ctx.stroke();
     ctx.restore();
 
-    // Piccolo marker a terra sotto gomito ed end-effector
-    ctx.fillStyle = 'rgba(148, 163, 184, 0.35)';
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.4)';
     ctx.beginPath();
-    ctx.arc(g1.x, g1.y, 3, 0, Math.PI * 2);
-    ctx.arc(g2.x, g2.y, 3.5, 0, Math.PI * 2);
+    ctx.arc(g1.x, g1.y, 3.5, 0, Math.PI * 2);
+    ctx.arc(g2.x, g2.y, 4, 0, Math.PI * 2);
     ctx.fill();
 
     const drawables: Drawable3D[] = [];
@@ -397,7 +468,7 @@ export function Viewport3D({
           c,
           pBaseFloor,
           p0,
-          jointRadiusPx * 0.95,
+          jointRadiusPx * 1.05,
           '#94a3b8',
           '#475569',
           '#1e293b'
@@ -406,7 +477,7 @@ export function Viewport3D({
           c,
           pBaseFloor,
           pBasePlateTop,
-          jointRadiusPx * 1.45,
+          jointRadiusPx * 1.65,
           '#64748b',
           '#334155',
           '#0f172a'
@@ -414,7 +485,7 @@ export function Viewport3D({
       },
     });
 
-    // Link 1 (braccio 1 sollevato a quota ARM_ELEVATION_Z [m])
+    // Link 1 rialzato e pieno
     drawables.push({
       depth: (p0.depth + p1.depth) * 0.5,
       draw: (c) => {
@@ -430,7 +501,7 @@ export function Viewport3D({
       },
     });
 
-    // Link 2 (braccio 2 sollevato a quota ARM_ELEVATION_Z [m])
+    // Link 2 rialzato e pieno
     drawables.push({
       depth: (p1.depth + p2.depth) * 0.5,
       draw: (c) => {
@@ -438,7 +509,7 @@ export function Viewport3D({
           c,
           p1,
           p2,
-          linkRadiusPx * 0.88,
+          linkRadiusPx * 0.92,
           '#67e8f9',
           '#0891b2',
           '#164e63'
@@ -446,7 +517,7 @@ export function Viewport3D({
       },
     });
 
-    // Giunto 1 (base)
+    // Giunto 1 (base rialzata)
     drawables.push({
       depth: p0.depth + 0.002,
       draw: (c) => {
@@ -468,7 +539,7 @@ export function Viewport3D({
         drawShadedSphere(
           c,
           p1,
-          jointRadiusPx * 0.95,
+          jointRadiusPx * 0.98,
           '#ffffff',
           '#cbd5e1',
           '#334155'
@@ -480,15 +551,15 @@ export function Viewport3D({
     drawables.push({
       depth: p2.depth + 0.006,
       draw: (c) => {
-        const jawLight = isClosed ? '#6ee7b7' : '#67e8f9';
-        const jawDark = isClosed ? '#059669' : '#0284c7';
-        const jawRim = isClosed ? '#064e3b' : '#0c4a6e';
+        const jawLight = isHolding ? '#6ee7b7' : isClosed ? '#fde68a' : '#67e8f9';
+        const jawDark = isHolding ? '#059669' : isClosed ? '#d97706' : '#0284c7';
+        const jawRim = isHolding ? '#064e3b' : isClosed ? '#78350f' : '#0c4a6e';
 
         drawShadedCapsule(
           c,
           jaw1Start,
           jaw1End,
-          Math.max(3, linkRadiusPx * 0.45),
+          Math.max(3.5, linkRadiusPx * 0.48),
           jawLight,
           jawDark,
           jawRim
@@ -497,7 +568,7 @@ export function Viewport3D({
           c,
           jaw2Start,
           jaw2End,
-          Math.max(3, linkRadiusPx * 0.45),
+          Math.max(3.5, linkRadiusPx * 0.48),
           jawLight,
           jawDark,
           jawRim
@@ -505,7 +576,7 @@ export function Viewport3D({
         drawShadedSphere(
           c,
           p2,
-          jointRadiusPx * 0.85,
+          jointRadiusPx * 0.9,
           jawLight,
           jawDark,
           jawRim
@@ -530,20 +601,31 @@ export function Viewport3D({
         },
       });
 
-      const objZ = state.objectAttached ? ARM_ELEVATION_Z - 0.025 : ARM_ELEVATION_Z - 0.02;
-      const objShadow = project(state.objectX, state.objectY, 0);
-      const objPt = project(state.objectX, state.objectY, objZ);
+      const renderObjX = isHolding
+        ? eeX + dirX * (jawLen * 0.68)
+        : state.objectX;
+      const renderObjY = isHolding
+        ? eeY + dirY * (jawLen * 0.68)
+        : state.objectY;
+      const objZ = isHolding
+        ? ARM_ELEVATION_Z - 0.015
+        : isClosed
+          ? ARM_ELEVATION_Z - 0.025
+          : ARM_ELEVATION_Z - 0.02;
+
+      const objShadow = project(renderObjX, renderObjY, 0);
+      const objPt = project(renderObjX, renderObjY, objZ);
 
       drawables.push({
-        depth: objPt.depth + 0.008,
+        depth: objPt.depth + 0.009,
         draw: (c) => {
           c.fillStyle = 'rgba(0, 0, 0, 0.45)';
           c.beginPath();
           c.ellipse(
             objShadow.x,
             objShadow.y,
-            jointRadiusPx * 0.85,
-            jointRadiusPx * 0.45,
+            jointRadiusPx * 0.9,
+            jointRadiusPx * 0.48,
             0,
             0,
             Math.PI * 2
@@ -552,7 +634,9 @@ export function Viewport3D({
 
           c.save();
           c.setLineDash([3, 3]);
-          c.strokeStyle = 'rgba(251, 191, 36, 0.35)';
+          c.strokeStyle = isHolding
+            ? 'rgba(52, 211, 153, 0.45)'
+            : 'rgba(251, 191, 36, 0.35)';
           c.lineWidth = 1;
           c.beginPath();
           c.moveTo(objPt.x, objPt.y);
@@ -560,13 +644,23 @@ export function Viewport3D({
           c.stroke();
           c.restore();
 
+          if (isHolding) {
+            c.save();
+            c.strokeStyle = 'rgba(52, 211, 153, 0.85)';
+            c.lineWidth = 1.8;
+            c.beginPath();
+            c.arc(objPt.x, objPt.y, jointRadiusPx * 1.25, 0, Math.PI * 2);
+            c.stroke();
+            c.restore();
+          }
+
           drawShadedSphere(
             c,
             objPt,
-            jointRadiusPx * 0.85,
-            state.objectAttached ? '#a7f3d0' : '#fde68a',
-            state.objectAttached ? '#10b981' : '#f59e0b',
-            state.objectAttached ? '#064e3b' : '#78350f'
+            jointRadiusPx * 0.9,
+            isHolding ? '#a7f3d0' : '#fde68a',
+            isHolding ? '#10b981' : '#f59e0b',
+            isHolding ? '#064e3b' : '#78350f'
           );
         },
       });
@@ -576,7 +670,7 @@ export function Viewport3D({
     for (const item of drawables) {
       item.draw(ctx);
     }
-  }, [state, camera, trails, trailTick]);
+  }, [state, camera, trailTick, trailsRef]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -637,6 +731,20 @@ export function Viewport3D({
     }));
   };
 
+  const handleClearTrails = () => {
+    if (externalClearTrails) {
+      externalClearTrails();
+      return;
+    }
+    localTrailsRef.current = { joint1: [], joint2: [], endEffector: [] };
+    setInternalTrailTick((t) => t + 1);
+  };
+
+  const gripperLabel =
+    state?.gripper === 'HOLDING' || state?.objectAttached
+      ? 'HOLDING'
+      : state?.gripper ?? 'OPEN';
+
   return (
     <div className="relative h-[440px] w-full overflow-hidden rounded-xl border border-gray-800 bg-[#0b0f17]">
       <canvas
@@ -655,20 +763,39 @@ export function Viewport3D({
 
       <div className="absolute left-3 top-3 flex flex-wrap items-center gap-3 rounded-lg border border-gray-800/90 bg-[#111827]/85 px-3 py-1.5 text-[11px] font-semibold tracking-wider text-gray-300">
         <span className="pointer-events-none text-cyan-400">3D VIEW</span>
-        <span className="pointer-events-none">Z: {ARM_ELEVATION_Z.toFixed(2)} [m]</span>
-        <span className="pointer-events-none">YAW: {camera.yawDeg.toFixed(0)} [deg]</span>
-        <span className="pointer-events-none">PITCH: {camera.pitchDeg.toFixed(0)} [deg]</span>
+        <span className="pointer-events-none">
+          Z: {ARM_ELEVATION_Z.toFixed(2)} [m]
+        </span>
+        <span
+          className={`pointer-events-none ${
+            gripperLabel === 'HOLDING'
+              ? 'text-emerald-400'
+              : gripperLabel === 'CLOSED'
+                ? 'text-amber-300'
+                : 'text-gray-300'
+          }`}
+        >
+          GRIPPER: {gripperLabel}
+        </span>
+        <span className="pointer-events-none">
+          YAW: {camera.yawDeg.toFixed(0)} [deg]
+        </span>
+        <span className="pointer-events-none">
+          PITCH: {camera.pitchDeg.toFixed(0)} [deg]
+        </span>
         <span className="pointer-events-none text-slate-400">— J1</span>
         <span className="pointer-events-none text-slate-100">— J2</span>
         <span className="pointer-events-none text-cyan-300">— EE</span>
         <button
           type="button"
-          onClick={onClearTrails}
+          onClick={handleClearTrails}
           className="rounded border border-gray-700 bg-[#0b0f17] px-2 py-0.5 text-[10px] font-bold text-gray-300 transition hover:border-cyan-400 hover:text-cyan-300 cursor-pointer"
         >
           CLEAR TRAILS
         </button>
-        <span className="pointer-events-none text-gray-400">DRAG TO ORBIT · SCROLL TO ZOOM · DOUBLE-CLICK RESET</span>
+        <span className="pointer-events-none text-gray-400">
+          DRAG TO ORBIT · SCROLL TO ZOOM · DOUBLE-CLICK RESET
+        </span>
       </div>
     </div>
   );

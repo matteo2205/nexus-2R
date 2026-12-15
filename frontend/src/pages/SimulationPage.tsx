@@ -79,10 +79,13 @@ export function SimulationPage({
     push2DIfMoved(trails2DRef.current.joint2, elbowX, elbowY);
     push2DIfMoved(trails2DRef.current.endEffector, eeX, eeY);
 
-    const tipZ =
-      state.gripper === 'CLOSED'
-        ? ARM_ELEVATION_Z - 0.04
-        : ARM_ELEVATION_Z - 0.025; // [m]
+    const isGripping =
+      state.gripper === 'CLOSED' ||
+      state.gripper === 'HOLDING' ||
+      state.objectAttached;
+    const tipZ = isGripping
+      ? ARM_ELEVATION_Z - 0.04
+      : ARM_ELEVATION_Z - 0.025; // [m]
 
     const push3DIfMoved = (
       arr: TrailPoint3D[],
