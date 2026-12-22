@@ -1,20 +1,20 @@
 package com.simulator;
 
-// Rappresenta un comando JSON inviato dal frontend al backend via WebSocket.
+// declares a public DTO (Data Transfer Object) class used for JSON deserialization
 public class CommandMessage {
     public String type;
 
-    // Lunghezze dei link in [m]
+    // link lenght [m]
     public Double l1;
     public Double l2;
 
-    // Parametri cinematici (angoli in [rad], coordinate in [m])
+    // cinematic parameters (angles -> [rad], target coordinates -> [m])
     public Double theta1;
     public Double theta2;
     public Double x;
     public Double y;
-    public String elbow; // "UP" o "DOWN"
+    public String elbow; // "UP" or "DOWN"
 
-    // Parametri gripper
-    public String gripper; // "OPEN" o "CLOSED"
+    // desired gripper state
+    public String gripper; // "OPEN" or "CLOSED"
 }

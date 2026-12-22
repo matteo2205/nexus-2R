@@ -5,7 +5,6 @@ import com.google.gson.JsonSyntaxException;
 import org.java_websocket.WebSocket;
 import org.java_websocket.handshake.ClientHandshake;
 import org.java_websocket.server.WebSocketServer;
-
 import java.net.InetSocketAddress;
 import java.util.Map;
 
@@ -13,6 +12,7 @@ public class SimulatorServer extends WebSocketServer {
     private final RobotRR robot;
     private final Gson gson;
 
+    // constructor binding the WebSocket server to a local port with a RobotRR model
     public SimulatorServer(int port, RobotRR robot) {
         super(new InetSocketAddress(port));
         this.robot = robot;
@@ -53,6 +53,7 @@ public class SimulatorServer extends WebSocketServer {
         handleCommand(conn, cmd);
     }
 
+    // routes command types to RobotRR operations with parameter checks
     private void handleCommand(WebSocket conn, CommandMessage cmd) {
         switch (cmd.type.toUpperCase()) {
             case "INIT_ROBOT":
@@ -159,9 +160,7 @@ public class SimulatorServer extends WebSocketServer {
         }
     }
 
-    /**
-     * Invia lo stato attuale a tutti i client connessi (chiamato dal SimulationLoop a 25 [Hz]).
-     */
+    // sends the current state to all connected clients
     public void broadcastState() {
         if (getConnections().isEmpty()) return;
         String payload = gson.toJson(robot.getStateSnapshot());
@@ -177,10 +176,7 @@ public class SimulatorServer extends WebSocketServer {
     private void sendError(WebSocket conn, String errorMessage) {
         System.err.println("[Server] -> Errore comando client: " + errorMessage);
         if (conn != null && conn.isOpen()) {
-            String errorJson = gson.toJson(Map.of(
-                    "type", "ERROR",
-                    "message", errorMessage
-            ));
+            String errorJson = gson.toJson(Map.of("type", "ERRO", "message", errorMessage));
             conn.send(errorJson);
         }
     }

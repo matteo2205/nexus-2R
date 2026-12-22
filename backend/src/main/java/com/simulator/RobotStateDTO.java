@@ -1,49 +1,45 @@
 package com.simulator;
 
-/**
- * Data Transfer Object (DTO) immutabile che rappresenta una fotografia
- * completa e coerente dello stato del manipolatore 2R in un dato istante.
- * Viene serializzato direttamente in JSON da Gson per il frontend.
- */
+// documenting the immutable snapshot DTO
 public class RobotStateDTO {
     public final String type = "STATE";
 
-    // Parametri geometrici dei link in [m]
+    // link parameters [m]
     public final double l1;
     public final double l2;
 
-    // Variabili di giunto attuali e target in [rad]
+    // current and target joint variables [rad]
     public final double theta1;
     public final double theta2;
     public final double targetTheta1;
     public final double targetTheta2;
 
-    // Limiti articolari in [rad]
+    // joint limits [rad]
     public final double minTheta1;
     public final double maxTheta1;
     public final double minTheta2;
     public final double maxTheta2;
 
-    // Posizione end-effector e target cartesiano in [m]
+    // end-effector position and cartesian target [m]
     public final double endEffectorX;
     public final double endEffectorY;
     public final double targetX;
     public final double targetY;
 
-    // Velocità articolari in [rad/s] e cartesiane in [m/s]
+    // joint velocities [rad/s] and cartesian velocities [m/s]
     public final double vel1;
     public final double vel2;
     public final double velX;
     public final double velY;
     public final double endEffectorVel;
 
-    // Stati logici del robot
+    // logical robot state
     public final RobotRR.GripperState gripper;
     public final RobotRR.ControlMode mode;
     public final RobotRR.MotionState motionState;
     public final RobotRR.ElbowConfiguration elbowConfiguration;
 
-    // Stato dell'oggetto nello spazio di lavoro (coordinate in [m])
+    // workspace object state and coordinates [m]
     public final double objectX;
     public final double objectY;
     public final boolean objectDetected;

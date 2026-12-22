@@ -14,21 +14,21 @@
     </properties>
 
     <dependencies>
-        <!-- WebSocket per la comunicazione in tempo reale col frontend -->
+        <!-- WebSocket library for real-time communication with frontend -->
         <dependency>
             <groupId>org.java-websocket</groupId>
             <artifactId>Java-WebSocket</artifactId>
             <version>1.5.4</version>
         </dependency>
 
-        <!-- Gson per gestire la serializzazione JSON -->
+        <!-- Gson library for JSON serialization and deserialization -->
         <dependency>
             <groupId>com.google.code.gson</groupId>
             <artifactId>gson</artifactId>
             <version>2.10.1</version>
         </dependency>
 
-        <!-- SLF4J per i log richiesti da Java-WebSocket -->
+        <!-- SLF4J logging dependencies required by Java-WebSocket -->
         <dependency>
             <groupId>org.slf4j</groupId>
             <artifactId>slf4j-api</artifactId>

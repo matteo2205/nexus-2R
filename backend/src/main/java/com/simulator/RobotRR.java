@@ -1,74 +1,85 @@
 package com.simulator;
 
 public class RobotRR {
-    // Limite articolare standard predefinito per giunti rotoidali attuati: [-150 [deg], +150 [deg]] in [rad]
+    // default joint limits [-150 deg, +150 deg]
     public static final double DEFAULT_MIN_THETA1 = Math.toRadians(-150.0);
     public static final double DEFAULT_MAX_THETA1 = Math.toRadians(150.0);
     public static final double DEFAULT_MIN_THETA2 = Math.toRadians(-150.0);
     public static final double DEFAULT_MAX_THETA2 = Math.toRadians(150.0);
 
-    private double l1 = 1.0; // lunghezza link 1 in [m]
-    private double l2 = 1.0; // lunghezza link 2 in [m]
+    // link lenght [m]
+    private double l1 = 1.0; 
+    private double l2 = 1.0; 
+    // tracks whether link lengths were explicitly initialized
     private boolean linksInitialized = false;
 
-    private double theta1 = 0.0; // angolo giunto 1 in [rad]
-    private double theta2 = 0.0; // angolo giunto 2 in [rad]
-    private double prevTheta1 = 0.0; // angolo precedente giunto 1 in [rad]
-    private double prevTheta2 = 0.0; // angolo precedente giunto 2 in [rad]
-    private double targetTheta1 = 0.0; // target giunto 1 in [rad]
-    private double targetTheta2 = 0.0; // target giunto 2 in [rad]
+    // angle of joint [rad]
+    private double theta1 = 0.0; 
+    private double theta2 = 0.0; 
+    // previous angle of joint [rad]
+    private double prevTheta1 = 0.0; 
+    private double prevTheta2 = 0.0; 
+    // goal joint angle [rad]
+    private double targetTheta1 = 0.0; 
+    private double targetTheta2 = 0.0; 
 
-    private final double minTheta1 = DEFAULT_MIN_THETA1; // [rad]
-    private final double maxTheta1 = DEFAULT_MAX_THETA1; // [rad]
-    private final double minTheta2 = DEFAULT_MIN_THETA2; // [rad]
-    private final double maxTheta2 = DEFAULT_MAX_THETA2; // [rad]
+    // instance lower joint limit
+    private final double minTheta1 = DEFAULT_MIN_THETA1; 
+    private final double maxTheta1 = DEFAULT_MAX_THETA1; 
+    private final double minTheta2 = DEFAULT_MIN_THETA2; 
+    private final double maxTheta2 = DEFAULT_MAX_THETA2; 
 
-    // Movimento lento e realistico per osservare bene i percorsi sulle mappe
-    private static final double MAX_ANGULAR_VELOCITY = 0.12; // velocità angolare massima in [rad/s]
-    private static final double SMOOTHING = 0.7; // costante di smorzamento in [1/s]
-    private static final double POSITION_TOLERANCE = 0.001; // soglia di arrivo in [rad]
-    private static final double GRIP_PROXIMITY_THRESHOLD = 0.05; // soglia di prossimità per presa in [m]
+    // slow realistic motion for map trajectory observation
+    private static final double MAX_ANGULAR_VELOCITY = 0.12; // angular speed [rad/s]
+    private static final double SMOOTHING = 0.7; // smoothing rate constant [1/s]
+    private static final double POSITION_TOLERANCE = 0.001; // angular arrival deadband [rad]
+    private static final double GRIP_PROXIMITY_THRESHOLD = 0.05; // cartesian proximity radius [m]
 
-    private double vel1 = 0.0; // [rad/s]
-    private double vel2 = 0.0; // [rad/s]
-    private double velX = 0.0; // [m/s]
-    private double velY = 0.0; // [m/s]
-    private double velEndEffector = 0.0; // [m/s]
+    // current angular velocity of joint [rad/s]
+    private double vel1 = 0.0; 
+    private double vel2 = 0.0; 
+    // current end-effector cartesian velocity [m/s]
+    private double velX = 0.0; 
+    private double velY = 0.0; 
+    private double velEndEffector = 0.0;
 
-    private double targetX = 2.0; // [m]
-    private double targetY = 0.0; // [m]
+    // target end-effector coordinate
+    private double targetX = 2.0; 
+    private double targetY = 0.0; 
 
     public enum GripperState {
         OPEN,
-        CLOSED,
-        HOLDING
+        CLOSED, // closed without holding an object
+        HOLDING // closed and actively holding an object
     }
-    private GripperState gripper = GripperState.OPEN;
-    private boolean autoCloseGripperOnArrival = true;
+    private GripperState gripper = GripperState.OPEN; // initially set as open
+    private boolean autoCloseGripperOnArrival = true; // automatically set as closed when target is reached
 
     private double objectX = 0.0; // [m]
     private double objectY = 0.0; // [m]
-    private boolean objectDetected = false;
-    private boolean objectAttached = false;
+
+    private boolean objectDetected = false; // true when end-effector is within GRIP_PROXIMITY_THRESHOLD of the object
+    private boolean objectAttached = false; // true when the object is grasped and carried by the end-effector
 
     public enum ControlMode {
         DIRECT,
         INVERSE
     }
-    private ControlMode mode = ControlMode.DIRECT;
+    private ControlMode mode = ControlMode.DIRECT; // initially set as direct mode
 
-    public enum MotionState {
-        IDLE,
-        MOVING,
-        TARGET_REACHED
+    // define the state of the manipulator 
+    public enum MotionState { 
+        IDLE, // no active motion
+        MOVING, // in motion
+        TARGET_REACHED 
     }
-    private MotionState motionState = MotionState.IDLE;
+    private MotionState motionState = MotionState.IDLE; // initially set in idle state
 
     public enum ElbowConfiguration {
         UP,
         DOWN
     }
-    private ElbowConfiguration elbowConfiguration = ElbowConfiguration.UP;
+    private ElbowConfiguration elbowConfiguration = ElbowConfiguration.UP; // initially set in up elbow configuration
 
     public RobotRR() {
         this.targetX = getEndEffectorX();
@@ -76,19 +87,15 @@ public class RobotRR {
         System.out.println("[ROBOT RR] -> modello inizializzato con successo");
     }
 
-    /**
-     * Imposta o aggiorna le lunghezze dei giunti/link (l1 [m], l2 [m]) quando la simulazione
-     * è ferma o terminata (non in MOVING). Riporta il robot in stato pulito pronto per una nuova simulazione.
-     */
     public synchronized boolean initializeLinkLengths(double l1, double l2) {
-        if (!areFinite(l1, l2) || l1 <= 0 || l2 <= 0) return false;
-        if (this.motionState == MotionState.MOVING) return false;
+        if (!areFinite(l1, l2) || l1 <= 0 || l2 <= 0) return false; // rejects NaN/Inf or non-positive link lengths
+        if (this.motionState == MotionState.MOVING) return false; // prevents changing geometry mid-motion
 
         this.l1 = l1;
         this.l2 = l2;
-        this.linksInitialized = true;
+        this.linksInitialized = true; // marks link lengths as explicitly initialized
 
-        // Ripristina una configurazione pulita per la nuova simulazione con le nuove lunghezze
+        // reset to clean configuration for new run
         this.theta1 = 0.0;
         this.theta2 = 0.0;
         this.prevTheta1 = 0.0;
@@ -113,10 +120,7 @@ public class RobotRR {
         return true;
     }
 
-    /**
-     * Interrompe immediatamente il movimento in corso mantenendo la posizione attuale
-     * e portando lo stato del moto su IDLE.
-     */
+    // transition to idle state
     public synchronized void stopSimulation() {
         this.targetTheta1 = this.theta1;
         this.targetTheta2 = this.theta2;
@@ -131,9 +135,7 @@ public class RobotRR {
         checkObjectProximity();
     }
 
-    /**
-     * Reset completo dello stato di simulazione mantenendo le lunghezze attuali [m].
-     */
+    // full state reset while keeping l1 and l2
     public synchronized void resetSimulation() {
         this.theta1 = 0.0;
         this.theta2 = 0.0;
@@ -155,7 +157,7 @@ public class RobotRR {
         checkObjectProximity();
     }
 
-    // status update loop (dt espresso in [s])
+    // status update loop (dt in [s])
     public synchronized void update(double dt) {
         if (dt <= 0 || !Double.isFinite(dt)) return;
 
@@ -164,6 +166,7 @@ public class RobotRR {
         prevTheta1 = theta1;
         prevTheta2 = theta2;
 
+        // absolute angle error
         double angleError1 = Math.abs(targetTheta1 - theta1);
         double angleError2 = Math.abs(targetTheta2 - theta2);
 
@@ -178,10 +181,7 @@ public class RobotRR {
             if (motionState == MotionState.MOVING) {
                 motionState = MotionState.TARGET_REACHED;
                 if (autoCloseGripperOnArrival && !objectAttached) {
-                    double distToObject = Math.hypot(
-                            getEndEffectorX() - objectX,
-                            getEndEffectorY() - objectY
-                    );
+                    double distToObject = Math.hypot(getEndEffectorX() - objectX, getEndEffectorY() - objectY);
                     if (distToObject < GRIP_PROXIMITY_THRESHOLD) {
                         this.gripper = GripperState.CLOSED;
                     }
@@ -195,6 +195,7 @@ public class RobotRR {
             double delta2 = (targetTheta2 - theta2) * alpha;
 
             double maxStep = MAX_ANGULAR_VELOCITY * safeDt;
+            // smoothed angular step candidate
             delta1 = Math.max(-maxStep, Math.min(maxStep, delta1));
             delta2 = Math.max(-maxStep, Math.min(maxStep, delta2));
 
@@ -223,6 +224,7 @@ public class RobotRR {
     }
 
     public synchronized boolean setDirectKinematics(double targetT1, double targetT2) {
+        // check limits
         if (!areFinite(targetT1, targetT2)) return false;
         if (targetT1 < minTheta1 || targetT1 > maxTheta1 || targetT2 < minTheta2 || targetT2 > maxTheta2) {
             return false;
@@ -238,24 +240,29 @@ public class RobotRR {
     }
 
     public synchronized boolean setInverseKinematics(double targetX, double targetY, ElbowConfiguration configuration) {
+        // validates coordinates
         if (!areFinite(targetX, targetY) || configuration == null) return false;
 
         double r = Math.hypot(targetX, targetY);
-        if (r > l1 + l2 || r < Math.abs(l1 - l2)) return false;
+        if (r > l1 + l2 || r < Math.abs(l1 - l2)) return false; // checks workspace reachability
 
         ElbowConfiguration oldConfig = this.elbowConfiguration;
         this.elbowConfiguration = configuration;
 
+        // computes candidate angle [rad]
         double candidateTheta1 = computeTargetTheta1(targetX, targetY);
         double candidateTheta2 = computeTargetTheta2(targetX, targetY);
 
+        // limit check -> restores prior elbowConfiguration if out of bounds
         if (candidateTheta1 < minTheta1 || candidateTheta1 > maxTheta1 || candidateTheta2 < minTheta2 || candidateTheta2 > maxTheta2) {
             this.elbowConfiguration = oldConfig;
             return false;
         }
 
+        // stores target cartesian coordinate [m]
         this.targetX = targetX;
         this.targetY = targetY;
+        // set solved target [m]
         this.targetTheta1 = candidateTheta1;
         this.targetTheta2 = candidateTheta2;
         this.mode = ControlMode.INVERSE;
@@ -288,7 +295,8 @@ public class RobotRR {
     }
 
     public synchronized boolean placeObject(double x, double y) {
-        if (!areFinite(x, y)) return false;
+        if (!areFinite(x, y)) return false; // check input
+
         this.objectX = x;
         this.objectY = y;
         this.objectDetected = false;
@@ -299,11 +307,15 @@ public class RobotRR {
     }
 
     public synchronized void checkObjectProximity() {
+        // current end-effector coordinate [m]
         double currentX = getEndEffectorX();
         double currentY = getEndEffectorY();
-        double distance = Math.hypot(currentX - objectX, currentY - objectY); // distanza in [m]
 
-        if (distance < GRIP_PROXIMITY_THRESHOLD) { // soglia di prossimità in [m]
+        // cartesian distance to object [m]
+        double distance = Math.hypot(currentX - objectX, currentY - objectY); 
+
+        // evaluates proximity detection 
+        if (distance < GRIP_PROXIMITY_THRESHOLD) { 
             objectDetected = true;
             if (gripper == GripperState.CLOSED && !objectAttached) {
                 objectAttached = true;
@@ -327,7 +339,8 @@ public class RobotRR {
     }
 
     public synchronized void setGripper(GripperState gripper) {
-        if (gripper == null) return;
+        if (gripper == null) return; // ignores null input
+
         if (gripper == GripperState.OPEN) {
             releaseObject();
         } else if (gripper == GripperState.CLOSED) {
@@ -346,23 +359,25 @@ public class RobotRR {
         return autoCloseGripperOnArrival;
     }
 
+    // builds an immutable/snapshot DTO of full robot & object state
     public synchronized RobotStateDTO getStateSnapshot() {
         return new RobotStateDTO(
-                l1, l2,
-                theta1, theta2,
-                targetTheta1, targetTheta2,
-                minTheta1, maxTheta1,
-                minTheta2, maxTheta2,
-                getEndEffectorX(), getEndEffectorY(),
-                targetX, targetY,
-                vel1, vel2,
-                velX, velY, velEndEffector,
+                l1, l2, // link lenghts [m]
+                theta1, theta2, // current joint angles [rad]
+                targetTheta1, targetTheta2, // target joint angles [rad]
+                minTheta1, maxTheta1, // joint limits [rad]
+                minTheta2, maxTheta2, // joint limits [rad]
+                getEndEffectorX(), getEndEffectorY(), // current end-effector position [m]
+                targetX, targetY, // target cartesian position [m]
+                vel1, vel2, // joint angular velocity [m]
+                velX, velY, velEndEffector, // end-effector velocity [m/s]
                 gripper, mode, motionState, elbowConfiguration,
-                objectX, objectY,
+                objectX, objectY, // object coordinate [m]
                 objectDetected, objectAttached
         );
     }
 
+    // checking input
     private boolean areFinite(double... values) {
         for (double v : values) {
             if (!Double.isFinite(v)) return false;
